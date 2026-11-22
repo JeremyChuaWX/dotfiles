@@ -46,41 +46,18 @@
   },
   "model": "opus",
   "disableClaudeAiConnectors": true,
-  "disableRemoteControl": true,
-  "statusLine": {
-    "type": "command",
-    "command": "node \"$HOME/.claude/statusline.cjs\"",
-    "padding": 0
-  },
-  "enabledPlugins": {
-    "cc-plugin-plugin-authoring@builtin": false
-  },
-  "spinnerTipsEnabled": false,
-  "spinnerVerbs": {
-    "mode": "replace",
-    "verbs": [
-      " "
-    ]
-  },
-  "effortLevel": "high",
-  "modelSettings": {
-    "claude-opus-5-5": {
-      "effortLevel": "high"
-    },
-    "claude-fable-5-2": {
-      "effortLevel": "high"
-    }
-  },
-  "awaySummaryEnabled": false,
-  "tui": "fullscreen",
-  "skipDangerousModePermissionPrompt": true,
-  "theme": "dark",
-  "editorMode": "normal",
-  "showTurnDuration": false,
-  "disableDeepLinkRegistration": "disable",
-  "disableMobileSimulatorTools": true,
-  "autoCompactWindow": 170000,
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh -c 'rex __internal session-start --agent claude 2>/dev/null || true'",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "hooks": [
@@ -122,5 +99,39 @@
         ]
       }
     ]
-  }
+  },
+  "disableRemoteControl": true,
+  "statusLine": {
+    "type": "command",
+    "command": "node \"$HOME/.claude/statusline.cjs\"",
+    "padding": 0
+  },
+  "enabledPlugins": {
+    "cc-plugin-plugin-authoring@builtin": false
+  },
+  "spinnerTipsEnabled": false,
+  "spinnerVerbs": {
+    "mode": "replace",
+    "verbs": [
+      " "
+    ]
+  },
+  "effortLevel": "high",
+  "modelSettings": {
+    "claude-opus-5-5": {
+      "effortLevel": "high"
+    },
+    "claude-fable-5-2": {
+      "effortLevel": "high"
+    }
+  },
+  "autoCompactWindow": 170000,
+  "awaySummaryEnabled": false,
+  "tui": "fullscreen",
+  "skipDangerousModePermissionPrompt": true,
+  "theme": "dark",
+  "editorMode": "normal",
+  "showTurnDuration": false,
+  "disableDeepLinkRegistration": "disable",
+  "disableMobileSimulatorTools": true
 }
