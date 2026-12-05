@@ -1,0 +1,15 @@
+/* Only one space is used, so hide all space UI. */
+
+/* Space header at the top of the tab list: icon, name, collapse arrow,
+   actions (⋯) and "move tabs to space" buttons, and its context menu.
+   Side effect: the header click that collapses pinned tabs is gone too.
+   The bottom space switcher hides itself when there is only one space. */
+.zen-current-workspace-indicator {
+    display: none !important;
+}
+
+/* Folder context menu: "Change folder space" and "Convert folder to space" */
+#context_zenChangeFolderSpace,
+#context_zenFolderToSpace {
+    display: none !important;
+}
