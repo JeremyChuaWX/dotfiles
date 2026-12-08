@@ -1,0 +1,21 @@
+# systemd user unit for the Rho server (replaces the dev.rho.server LaunchAgent). Installed by setup.sh,
+# which fills in @NODE@ and @RHO_ALLOWED_LOGIN@.
+[Unit]
+Description=Rho server
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=%h/.local/share/rho
+Environment=RHO_AUTH=tailscale
+Environment=RHO_ALLOWED_LOGIN=@RHO_ALLOWED_LOGIN@
+Environment=RHO_BRIDGE_DIR=%h/.rho/bridges
+Environment=RHO_STATE_DIR=%h/.local/state/rho
+Environment=RHO_WEB_DIST=%h/.local/share/rho/packages/web/dist
+Environment=PATH=@NODE_DIR@:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=@NODE@ %h/.local/share/rho/packages/server/src/cli.ts serve
+Restart=always
+RestartSec=5
+SyslogIdentifier=rho
+
+[Install]
+WantedBy=default.target
