@@ -9,6 +9,11 @@ export interface SubagentJobsEvent {
     jobs: Job[];
 }
 
+/** Queued or running jobs; the only states that count as activity. */
+export function activeJobs(jobs: Job[]): Job[] {
+    return jobs.filter((job) => job.state === "queued" || job.state === "running");
+}
+
 /** The execution settings a profile declares. */
 export interface ProfileConfig {
     tools: readonly string[];

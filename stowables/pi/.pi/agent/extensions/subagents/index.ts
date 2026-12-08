@@ -3,9 +3,10 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { createActivityProvider } from "../lib/activity.ts";
 import { Manager, seconds } from "./manager.ts";
 import { profiles } from "./profiles/index.ts";
-import { SUBAGENT_JOBS_CHANNEL, type Job, type JobConfig, type JobResult, type SubagentJobsEvent } from "./protocol.ts";
+import { SUBAGENT_JOBS_CHANNEL, activeJobs, type Job, type JobConfig, type JobResult, type SubagentJobsEvent } from "./protocol.ts";
 import { prepareResultMessage, renderResultMessage } from "./result-message.ts";
 import { createRunner } from "./subagent.ts";
 import { registerSubagentUI } from "./ui.ts";
@@ -50,6 +51,8 @@ export interface SubagentExtensionDeps {
 export default function subagents(pi: ExtensionAPI, deps: SubagentExtensionDeps = { createRunner }) {
     let manager: Manager | undefined;
     let resultDir: string;
+    // Created in the factory so the observe listener exists before any session_start.
+    const activity = createActivityProvider(pi.events, "subagents");
 
     pi.registerMessageRenderer("subagent-result", renderResultMessage);
 
@@ -61,11 +64,10 @@ export default function subagents(pi: ExtensionAPI, deps: SubagentExtensionDeps 
         const dir = path.join(os.tmpdir(), "pi-subagents", sessionId, randomUUID());
         resultDir = dir;
         const publishJobs = (jobs: Job[]) => {
-            const event: SubagentJobsEvent = {
-                sessionId,
-                jobs: jobs.filter((job) => job.state === "queued" || job.state === "running"),
-            };
+            const current = activeJobs(jobs);
+            const event: SubagentJobsEvent = { sessionId, jobs: current };
             pi.events.emit(SUBAGENT_JOBS_CHANNEL, event);
+            activity.set(sessionId, current.length > 0);
         };
         manager = new Manager({
             maxActive: MAX_ACTIVE,
@@ -77,6 +79,7 @@ export default function subagents(pi: ExtensionAPI, deps: SubagentExtensionDeps 
             },
             onChange: publishJobs,
         });
+        activity.start(sessionId);
         publishJobs([]);
     };
     pi.on("session_start", start);
@@ -85,6 +88,7 @@ export default function subagents(pi: ExtensionAPI, deps: SubagentExtensionDeps 
         const current = manager;
         manager = undefined;
         await current?.shutdown();
+        activity.dispose();
     });
 
     const getManager = (): Manager => {

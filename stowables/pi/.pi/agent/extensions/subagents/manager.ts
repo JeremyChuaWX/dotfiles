@@ -182,7 +182,6 @@ export class Manager {
         this.entries.delete(job.id);
         entry.settle({ ...job });
         this.pump();
-        this.notify();
         const result: JobResult = {
             job: { ...job },
             status,
@@ -195,5 +194,8 @@ export class Manager {
         // Always release blocking callers, including on cancellation/shutdown.
         if (entry.onComplete) entry.onComplete(result);
         else if (!this.closed && status !== "cancelled") this.options.deliver(result);
+        // Snapshot after the handoff so activity observers still see the job as active
+        // until its result delivery has settled.
+        this.notify();
     }
 }

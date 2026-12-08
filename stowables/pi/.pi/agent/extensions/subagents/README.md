@@ -40,3 +40,30 @@ No native async provider adapter, special model restriction, call ledger, or
 transcript projection is used. This uses ordinary Pi tools and extension messages.
 After removing the experimental native adapter, reload the extension and start a
 fresh session if the current history contains experimental native calls.
+
+## Activity
+
+The extension exposes its background-work state through the neutral activity
+provider in `../lib/activity.ts`. It knows nothing about who listens: observers
+register themselves, so integrations (e.g. a remote-control bridge) keep their own
+code in their own packages.
+
+An observer emits on `pi.activity.observe` from its `session_start` (or later):
+
+```ts
+{ onActivity(update: { source: string; sessionId: string; active: boolean }): void; signal: AbortSignal }
+```
+
+The provider listens from the extension factory, so it is always registered before
+any `session_start`, whatever the load order. It calls `onActivity` with its current
+state immediately and again on every transition, until `signal` aborts. Updates
+carry the provider's `sessionId`; observers drop any that are not their own
+session's. A throwing observer is isolated from the provider and other observers.
+
+`active` is `true` while any job is queued or running and stays `true` through the
+result handoff; the manager emits its job snapshot only after delivery, so activity
+clears exactly when every outstanding job has settled — including cancellations,
+failures, and timeouts. Each session start reports a fresh inactive state and
+ignores snapshots from the replaced manager, so old jobs are never relabeled onto
+the new session. Observers are dropped on `session_shutdown`; a reloaded extension
+instance listens again from its factory.

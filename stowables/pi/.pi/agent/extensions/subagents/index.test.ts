@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { describe, it, type TestContext } from "node:test";
 import { initTheme, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import subagents from "./index.ts";
+import { ACTIVITY_OBSERVE_CHANNEL, type ActivityUpdate } from "../lib/activity.ts";
 import { SUBAGENT_JOBS_CHANNEL, type JobConfig, type RunResult, type Runner, type SubagentJobsEvent } from "./protocol.ts";
 
 type Handler = (...args: any[]) => any;
@@ -13,12 +14,13 @@ const done = (text = "## Finding\n\nFound it."): RunResult => ({
     text, partial: false, usage: { input: 3000, output: 2000, totalTokens: 5000, cost: 0 },
 });
 
-async function setup(t: TestContext, customRun?: Runner) {
+async function setup(t: TestContext, customRun?: Runner, { startSession = true } = {}) {
     const handlers = new Map<string, Handler>();
     const tools = new Map<string, { execute: Handler; renderResult?: Handler }>();
     const renderers = new Map<string, Handler>();
     const sent: Array<{ message: any; options: any }> = [];
     const busEvents: Array<{ channel: string; data: unknown }> = [];
+    const busHandlers = new Map<string, Handler[]>();
     const started: Array<{ config: JobConfig; signal: AbortSignal; resolve: (r: RunResult) => void; reject: (e: Error) => void }> = [];
     const run: Runner = customRun ?? ((config, signal) => new Promise((resolve, reject) => {
         started.push({ config, signal, resolve, reject });
@@ -30,7 +32,18 @@ async function setup(t: TestContext, customRun?: Runner) {
         registerTool(tool: any) { tools.set(tool.name, tool); },
         registerMessageRenderer(type: string, renderer: Handler) { renderers.set(type, renderer); },
         sendMessage(message: any, options: any) { sent.push({ message, options }); },
-        events: { emit(channel: string, data: unknown) { busEvents.push({ channel, data }); } },
+        events: {
+            on(channel: string, handler: Handler) {
+                const list = busHandlers.get(channel) ?? [];
+                list.push(handler);
+                busHandlers.set(channel, list);
+                return () => {};
+            },
+            emit(channel: string, data: unknown) {
+                for (const handler of busHandlers.get(channel) ?? []) handler(data);
+                busEvents.push({ channel, data });
+            },
+        },
     } as unknown as ExtensionAPI;
     const sessionId = `subagent-extension-test-${process.pid}-${Math.random()}`;
     const resultDir = path.join(os.tmpdir(), "pi-subagents", sessionId);
@@ -44,9 +57,16 @@ async function setup(t: TestContext, customRun?: Runner) {
         await handlers.get("session_shutdown")!({}, ctx);
         fs.rmSync(resultDir, { recursive: true, force: true });
     });
-    await handlers.get("session_start")!({}, ctx);
+    if (startSession) await handlers.get("session_start")!({}, ctx);
     const execute = (name: string, signal?: AbortSignal): Promise<any> => tools.get(name)!.execute("call_1", { task: "inspect it", cwd: "src" }, signal, undefined, ctx);
-    return { handlers, tools, renderers, sent, busEvents, started, ctx, execute };
+    /** Registers an activity observer the way another extension would, from its own session_start. */
+    const observe = () => {
+        const updates: ActivityUpdate[] = [];
+        const controller = new AbortController();
+        pi.events.emit(ACTIVITY_OBSERVE_CHANNEL, { onActivity: (update: ActivityUpdate) => updates.push(update), signal: controller.signal });
+        return { updates, controller };
+    };
+    return { handlers, tools, renderers, sent, busEvents, busHandlers, started, ctx, sessionId, execute, observe };
 }
 
 describe("subagent execution modes", () => {
@@ -177,5 +197,88 @@ describe("subagent execution modes", () => {
         await ext.handlers.get("session_shutdown")!({}, ext.ctx);
         await pending;
         assert.equal(ext.sent.length, 0);
+    });
+});
+
+describe("activity provider", () => {
+    it("replays the current session state to an observer on registration", async (t) => {
+        const ext = await setup(t);
+        const { updates } = ext.observe();
+        assert.deepEqual(updates, [{ source: "subagents", sessionId: ext.sessionId, active: false }]);
+    });
+
+    it("reports nothing before session start, then the fresh inactive session", async (t) => {
+        const ext = await setup(t, undefined, { startSession: false });
+        const { updates } = ext.observe();
+        assert.deepEqual(updates, []);
+        await ext.handlers.get("session_start")!({}, ext.ctx);
+        assert.deepEqual(updates, [{ source: "subagents", sessionId: ext.sessionId, active: false }]);
+    });
+
+    it("marks activity true while jobs are queued or running and false once all settle", async (t) => {
+        const ext = await setup(t);
+        const { updates } = ext.observe();
+        const worker = await ext.execute("worker");
+        assert.equal(updates.at(-1)?.active, true);
+
+        // Exactly one update per transition: usage updates must not spam observers.
+        const before = updates.length;
+        ext.started[0].resolve(done());
+        await flush();
+        assert.equal(updates.length, before + 1);
+        assert.equal(updates.at(-1)?.active, false);
+        assert.equal(worker.details.id, "worker_1");
+        // Activity outlives the handoff: the result was delivered before activity cleared.
+        assert.equal(ext.sent.length, 1);
+    });
+
+    it("clears activity through cancellation and stops notifying aborted observers", async (t) => {
+        const ext = await setup(t);
+        const first = ext.observe();
+        const second = ext.observe();
+        const worker = await ext.execute("worker");
+        assert.equal(first.updates.at(-1)?.active, true);
+        first.controller.abort();
+        await ext.tools.get("subagent_cancel")!.execute("cancel", { ids: [worker.details.id] });
+        assert.equal(first.updates.at(-1)?.active, true);
+        assert.equal(second.updates.at(-1)?.active, false);
+        assert.equal(second.updates.filter((update) => update.active).length, 1);
+    });
+
+    it("isolates provider state from a throwing observer", async (t) => {
+        const ext = await setup(t);
+        ext.busHandlers.get(ACTIVITY_OBSERVE_CHANNEL)!.forEach((handler) => handler({
+            onActivity: () => { throw new Error("observer bug"); },
+            signal: new AbortController().signal,
+        }));
+        const { updates } = ext.observe();
+        await ext.execute("worker");
+        assert.equal(updates.at(-1)?.active, true);
+        ext.started[0].resolve(done());
+        await flush();
+        assert.equal(updates.at(-1)?.active, false);
+    });
+
+    it("replaces the tracked session without relabeling old jobs", async (t) => {
+        const ext = await setup(t);
+        const { updates } = ext.observe();
+        await ext.execute("worker");
+        assert.equal(updates.at(-1)?.active, true);
+
+        // session_tree re-runs start(): the old manager is cancelled and a fresh one binds
+        // to the same session id; activity must end up false, never relabeled from old jobs.
+        await ext.handlers.get("session_tree")!({}, ext.ctx);
+        assert.equal(updates.at(-1)?.active, false);
+        assert.equal(updates.filter((update) => update.active).length, 1);
+    });
+
+    it("drops observers and ignores registrations after shutdown", async (t) => {
+        const ext = await setup(t);
+        const before = ext.observe();
+        await ext.handlers.get("session_shutdown")!({}, ext.ctx);
+        const count = before.updates.length;
+        const after = ext.observe();
+        assert.deepEqual(after.updates, []);
+        assert.equal(before.updates.length, count);
     });
 });
