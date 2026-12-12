@@ -1,8 +1,8 @@
 ---
 name: worker
 label: Worker
-model: openai/gpt-6.1-sol
-thinkingLevel: medium
+model: openai/gpt-6.3-astra
+thinkingLevel: high
 tools: [read, bash, edit, write, grep, find, ls]
 blocking: false
 promptMode: append
