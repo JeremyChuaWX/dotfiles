@@ -1,6 +1,9 @@
 # Subagents
 
-`profiles.ts` selects the model, thinking level, tools, prompt and blocking mode for each profile:
+Each `profiles/*.md` file defines one agent. YAML frontmatter sets the tool name, model,
+thinking level, permissions and blocking mode. The Markdown body is the child’s system prompt.
+To add an agent, copy a profile, change its `name` and settings, edit the prompt, then run
+`/reload`. Pi loads all Markdown files in this directory without schema validation.
 
 | Profile | `blocking` | Result delivery |
 | --- | --- | --- |
