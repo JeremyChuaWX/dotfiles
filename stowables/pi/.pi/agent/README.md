@@ -5,6 +5,16 @@ development dependencies in this checkout with `npm ci`.
 `~/.pi/agent/node_modules` is not needed: Pi supplies its core packages to
 extensions at runtime.
 
+## Extensions
+
+- `extensions/subagents/` — blocking read-only explorer, background worker, list and cancel.
+- `extensions/web/` — standalone Codex search with bounded results and private output files.
+- `extensions/statusline/` — single-line footer; subagent progress is a separate widget.
+- `extensions/prompt-editor-reference.ts` — passes the latest reply to the Ctrl+G wrapper.
+
+Tested with Pi 1.10.0. Use `/reload` after changing extensions, or restart Pi if the editor
+configuration changes. Run the tests and typecheck after upgrading the global Pi SDK.
+
 ## Dependencies
 
 `package.json` uses `file:` dependencies to link Pi's SDK packages and TypeBox

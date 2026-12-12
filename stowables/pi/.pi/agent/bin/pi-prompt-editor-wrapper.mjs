@@ -1,84 +1,44 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-
-const MARKER = "# ------------------------ >8 ------------------------";
-const INSTRUCTION = "# Everything above is reference only and will be ignored.";
-
-function stripReferenceBlock(text) {
-  const normalized = text.replace(/\r\n/g, "\n");
-  const lines = normalized.split("\n");
-  const markerIndex = lines.findIndex((line) => line.trimEnd() === MARKER);
-  if (markerIndex === -1) return text;
-
-  let start = markerIndex + 1;
-  if ((lines[start] ?? "").trimEnd() === INSTRUCTION) start += 1;
-  if ((lines[start] ?? "") === "") start += 1;
-  return lines.slice(start).join("\n");
-}
-
-function readStateText(path) {
-  if (!path || !existsSync(path)) return "";
-  try {
-    return readFileSync(path, "utf8").trimEnd();
-  } catch {
-    return "";
-  }
-}
-
-function buildEditorBuffer(reference, draft) {
-  if (!reference.trim()) return draft;
-  return `${reference.trimEnd()}\n\n${MARKER}\n${INSTRUCTION}\n\n${draft}`;
-}
+import { randomUUID } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
-const file = args[args.length - 1];
-if (!file) {
-  console.error("pi prompt editor wrapper: expected pi temp file path");
-  process.exit(1);
+const file = args.at(-1);
+const marker = `# ------------------------ >8 ------------------------ ${randomUUID()}`;
+const instruction = "# Everything above is reference only and will be ignored.";
+
+function edit() {
+    if (!file) throw new Error("expected Pi temp file path");
+    const draft = readFileSync(file, "utf8");
+    let reference = "";
+    const path = process.env.PI_PROMPT_EDITOR_LAST_ASSISTANT_FILE;
+    if (path) {
+        try { reference = readFileSync(path, "utf8").trimEnd(); } catch { /* Optional reference. */ }
+    }
+    if (reference) writeFileSync(file, `${reference}\n\n${marker}\n${instruction}\n\n${draft}`);
+    try {
+        const result = spawnSync("nvim", args, { stdio: "inherit", shell: process.platform === "win32" });
+        if (result.error) throw result.error;
+        if (result.status !== 0) throw new Error(`nvim exited with ${result.signal ?? result.status}`);
+        let edited = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+        if (reference) {
+            const lines = edited.split("\n");
+            const index = lines.findIndex(line => line.trimEnd() === marker);
+            if (index < 0) throw new Error("missing reference separator; keeping previous prompt");
+            const body = lines.slice(index + 1);
+            if (body[0]?.trimEnd() === instruction) body.shift();
+            if (body[0] === "") body.shift();
+            edited = body.join("\n");
+        }
+        writeFileSync(file, (edited.trim() ? edited : draft).replace(/\n$/, ""));
+    } catch (error) {
+        writeFileSync(file, draft);
+        throw error;
+    }
 }
 
-let originalDraft = "";
-try {
-  originalDraft = readFileSync(file, "utf8");
-} catch (error) {
-  console.error(`pi prompt editor wrapper: failed to read ${file}: ${error.message}`);
-  process.exit(1);
+try { edit(); } catch (error) {
+    console.error(`pi prompt editor wrapper: ${error.message}`);
+    process.exitCode = 1;
 }
-
-originalDraft = stripReferenceBlock(originalDraft);
-const reference = readStateText(process.env.PI_PROMPT_EDITOR_LAST_ASSISTANT_FILE);
-
-try {
-  writeFileSync(file, buildEditorBuffer(reference, originalDraft), "utf8");
-} catch (error) {
-  console.error(`pi prompt editor wrapper: failed to prepare ${file}: ${error.message}`);
-  process.exit(1);
-}
-
-const result = spawnSync("nvim", args, {
-  stdio: "inherit",
-  shell: process.platform === "win32",
-});
-
-if (result.status !== 0) {
-  process.exit(result.status ?? 1);
-}
-
-let edited = "";
-try {
-  edited = readFileSync(file, "utf8");
-} catch (error) {
-  console.error(`pi prompt editor wrapper: failed to read edited file: ${error.message}`);
-  process.exit(1);
-}
-
-const cleaned = stripReferenceBlock(edited).replace(/\n$/, "");
-if (!cleaned.trim()) {
-  writeFileSync(file, originalDraft.replace(/\n$/, ""), "utf8");
-  console.error("pi prompt editor wrapper: empty response; keeping previous pi input unchanged");
-  process.exit(0);
-}
-
-writeFileSync(file, cleaned, "utf8");
-process.exit(0);

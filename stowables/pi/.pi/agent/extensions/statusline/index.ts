@@ -1,45 +1,24 @@
-import * as os from "node:os";
-import * as path from "node:path";
+import { homedir } from "node:os";
+import { sep } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth } from "@earendil-works/pi-tui";
-
-function compactPath(cwd: string): string {
-    const home = process.env.HOME || os.homedir();
-    if (cwd === home) return "~";
-    if (home && cwd.startsWith(`${home}${path.sep}`)) return `~${cwd.slice(home.length)}`;
-    return cwd;
-}
-
-function formatTokens(count: number): string {
-    if (count === 0) return "0.0k";
-    if (count < 1000) return count.toString();
-    if (count < 1000000) return `${(count / 1000).toFixed(1)}k`;
-    return `${(count / 1000000).toFixed(1)}M`;
-}
+import { formatTokens } from "../lib/tokens.ts";
 
 export default function statusline(pi: ExtensionAPI) {
     pi.on("session_start", (_event, ctx) => {
-        ctx.ui.setFooter((tui, theme, footerData) => {
-            const requestRender = () => tui.requestRender();
-            const unsubscribeBranch = footerData.onBranchChange(requestRender);
-
-            return {
-                dispose: () => unsubscribeBranch(),
-                invalidate() {},
-                render(width: number): string[] {
-                    const cwd = compactPath(ctx.sessionManager.getCwd());
-                    const branch = footerData.getGitBranch();
-                    const context = formatTokens(ctx.getContextUsage()?.tokens ?? 0);
-                    const model = ctx.model;
-                    const modelName = model?.id || "no-model";
-                    const thinking = model?.reasoning ? pi.getThinkingLevel() : "";
-                    const parts = [cwd, ...(branch ? [branch] : []), context, `${modelName}${thinking ? ` ${thinking}` : ""}`];
-                    const ellipsis = theme.fg("dim", "...");
-                    const original = truncateToWidth(theme.fg("dim", parts.join(" | ")), width, ellipsis);
-
-                    return [original];
-                },
-            };
-        });
+        const home = homedir();
+        ctx.ui.setFooter((tui, theme, data) => ({
+            dispose: data.onBranchChange(() => tui.requestRender()),
+            invalidate() {},
+            render(width) {
+                const cwd = ctx.sessionManager.getCwd();
+                const dir = cwd === home || cwd.startsWith(home + sep) ? `~${cwd.slice(home.length)}` : cwd;
+                const tokens = ctx.getContextUsage()?.tokens;
+                const model = ctx.model?.id || "no-model";
+                const thinking = ctx.model?.reasoning ? pi.getThinkingLevel() : "";
+                const parts = [dir, data.getGitBranch(), tokens ? formatTokens(tokens) : "0.0k", thinking ? `${model} ${thinking}` : model];
+                return [truncateToWidth(theme.fg("dim", parts.filter(Boolean).join(" | ")), width, theme.fg("dim", "..."))];
+            },
+        }));
     });
 }

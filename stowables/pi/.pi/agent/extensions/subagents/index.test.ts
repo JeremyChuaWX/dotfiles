@@ -106,13 +106,19 @@ describe("subagent execution modes", () => {
         const theme = { fg: (_: string, text: string) => text, bg: (_: string, text: string) => text, bold: (text: string) => text };
         const renderer = ext.renderers.get("subagent-result")!;
         const original = JSON.stringify(message);
-        const collapsed = renderer(message, { expanded: false, outputPad: 1 }, theme).render(120).join("\n");
-        const expanded = renderer(message, { expanded: true, outputPad: 1 }, theme).render(120).join("\n");
+        const render = (expanded: boolean) => renderer(message, {
+            expanded, outputPad: 1, keyHint: (id: string, description: string) => {
+                assert.equal(id, "app.tools.expand");
+                return `ctrl+o ${description}`;
+            },
+        }, theme).render(120).join("\n");
+        const collapsed = render(false);
+        const expanded = render(true);
         assert.match(collapsed, /worker_1/);
         assert.doesNotMatch(collapsed, /Found it/);
         assert.match(expanded, /Found it/);
         assert.match(collapsed, /to expand/);
-        assert.equal(renderer(message, { expanded: false, outputPad: 1 }, theme).render(120).join("\n"), collapsed);
+        assert.equal(render(false), collapsed);
         assert.equal(JSON.stringify(message), original);
     });
 

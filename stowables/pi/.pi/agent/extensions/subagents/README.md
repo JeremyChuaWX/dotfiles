@@ -1,14 +1,21 @@
 # Subagents
 
-Profiles declare `blocking` in `defineProfile(...)`:
+`profiles.ts` selects the model, thinking level, tools, prompt and blocking mode for each profile:
 
 | Profile | `blocking` | Result delivery |
 | --- | --- | --- |
 | Explorer | `true` | The tool waits and returns the investigation's findings directly. |
 | Worker | `false` | The tool returns a job ID immediately; a `subagent-result` message delivers the eventual findings. |
 
-Both modes use the same manager, queue, concurrency limits, child runner, timeouts,
-output files and footer. Adding another profile does not require a new delivery mechanism.
+Both modes share one FIFO queue (4 active by default, `PI_SUBAGENT_MAX_ACTIVE` from 1 to 64,
+16 queued). Each in-memory child has a 10-minute inactivity timeout and a 60-minute hard limit.
+A stopping child holds its slot until it exits. The widget shows active jobs; Pi records each
+child assistant message's usage in the parent session via `pi.appendUsage()`.
+
+Only a normal stop with nonempty final text is a success. Errors and token limits never fall
+back to an earlier progress message. Any text on a failed final reply is marked partial.
+Pi receives a preview of up to 16,384 UTF-16 code units plus metadata; the full final text is
+saved in a private temporary file, not the child's entire conversation or tool history.
 
 ## Blocking calls
 
@@ -36,7 +43,4 @@ Use `subagent_cancel` for explicit cancellation; cancelled background jobs do no
 inject results. Session shutdown/reload cancels both kinds and suppresses late
 background delivery. `subagent_list` remains a snapshot tool, not a polling/wait tool.
 
-No native async provider adapter, special model restriction, call ledger, or
-transcript projection is used. This uses ordinary Pi tools and extension messages.
-After removing the experimental native adapter, reload the extension and start a
-fresh session if the current history contains experimental native calls.
+This uses ordinary Pi tools and extension messages, with no native async provider adapter.

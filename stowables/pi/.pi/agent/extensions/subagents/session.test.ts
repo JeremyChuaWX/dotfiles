@@ -5,10 +5,28 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { it } from "node:test";
 import { createAssistantMessageEventStream, InMemoryCredentialStore, type AssistantMessage, type Model, type ProviderStreams, type SimpleStreamOptions } from "@earendil-works/pi-ai";
-import { convertResponsesMessages, convertResponsesTools } from "@earendil-works/pi-ai/api/openai-responses-shared";
+import { prepareResponsesPrompt } from "@earendil-works/pi-ai/api/openai-responses-shared";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import subagents from "./index.ts";
 import type { RunResult } from "./protocol.ts";
+import { finalReply } from "./subagent.ts";
+
+it("accepts only a nonempty normal stop and keeps final fragments without treating them as success", () => {
+    const usage = { input: 2, output: 3, totalTokens: 5, cost: 0 };
+    const reply = (stopReason: AssistantMessage["stopReason"], text: string, errorMessage?: string) => finalReply({
+        stopReason, errorMessage, content: [{ type: "thinking", thinking: "hidden" }, { type: "text", text }],
+    } as AssistantMessage, usage);
+    assert.deepEqual(reply("stop", "  final  "), { text: "final", usage, partial: false });
+    assert.deepEqual(reply("error", "", "bad auth"), { text: "", usage, partial: false, error: "bad auth" });
+    assert.match(reply("stop", "").error!, /No final/);
+    assert.match(finalReply(undefined, usage).error!, /No final/);
+    for (const reason of ["length", "error", "aborted", "toolUse"] as const) {
+        const result = reply(reason, "fragment");
+        assert.ok(result.error);
+        assert.equal(result.partial, true);
+        assert.equal(result.text, "fragment");
+    }
+});
 
 for (const scenario of ["blocking explorer", "background worker", "aborted explorer"] as const) {
     it(`real Pi session: ${scenario}`, { timeout: 10_000 }, async () => {
@@ -35,7 +53,8 @@ for (const scenario of ["blocking explorer", "background worker", "aborted explo
             };
             void (async () => {
                 try {
-                    const payload = { input: convertResponsesMessages(model, context, new Set([model.provider])), tools: convertResponsesTools(context.tools ?? []) };
+                    const { input, requestTools: tools } = prepareResponsesPrompt(model, context, new Set([model.provider]));
+                    const payload = { input, tools };
                     requests.push(await options?.onPayload?.(payload, model) ?? payload);
                     if (requests.length === 1) {
                         message.content = [{ type: "toolCall", id: "call_child|fc_child", name: tool, arguments: { task: "inspect" } }];

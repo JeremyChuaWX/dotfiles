@@ -1,74 +1,42 @@
-import * as fs from "node:fs";
-import * as os from "node:os";
-import * as path from "node:path";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-const STATE_DIR = path.join(os.tmpdir(), "pi-prompt-editor-reference");
-const STATE_FILE = path.join(STATE_DIR, `last-assistant-${process.pid}.md`);
 
-let previousStateFile: string | undefined;
-
-function textFromContent(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-
-  return content
-    .filter((block): block is { type: string; text?: string } =>
-      typeof block === "object" && block !== null && "type" in block,
-    )
-    .filter((block) => block.type === "text" && typeof block.text === "string")
-    .map((block) => block.text)
-    .join("\n");
-}
-
-function getLastAssistantText(ctx: ExtensionContext): string {
-  const branch = ctx.sessionManager.getBranch();
-  for (let i = branch.length - 1; i >= 0; i -= 1) {
-    const entry = branch[i];
-    if (entry.type !== "message") continue;
-
-    const message = entry.message;
-    if (message?.role !== "assistant") continue;
-
-    const text = textFromContent(message.content).trimEnd();
-    if (text.trim()) return text;
-  }
-  return "";
-}
-
-function writeAssistantText(text: string): void {
-  fs.mkdirSync(STATE_DIR, { recursive: true });
-  fs.writeFileSync(STATE_FILE, text, "utf8");
-}
-
-function writeLastAssistantText(ctx: ExtensionContext): void {
-  writeAssistantText(getLastAssistantText(ctx));
-}
+const key = "PI_PROMPT_EDITOR_LAST_ASSISTANT_FILE";
+const text = (message: AssistantMessage) => message.content.filter(c => c.type === "text").map(c => c.text).join("\n").trimEnd();
 
 export default function promptEditorReference(pi: ExtensionAPI) {
-  pi.on("session_start", (_event, ctx) => {
-    // Pi's externalEditor setting selects the wrapper. Only pass its reference
-    // file here; leave EDITOR and VISUAL untouched for Git and other children.
-    previousStateFile = process.env.PI_PROMPT_EDITOR_LAST_ASSISTANT_FILE;
-    process.env.PI_PROMPT_EDITOR_LAST_ASSISTANT_FILE = STATE_FILE;
-    writeLastAssistantText(ctx);
-  });
-
-  pi.on("message_end", (event, _ctx) => {
-    if (event.message.role === "assistant") {
-      // At message_end, the session tree may not yet include the just-finished
-      // assistant message. Use the event payload directly so the editor sees
-      // the latest reply rather than the previous assistant reply.
-      writeAssistantText(textFromContent(event.message.content).trimEnd());
+    let dir: string | undefined;
+    let previous: string | undefined;
+    const write = (value: string) => {
+        if (dir) writeFileSync(join(dir, "last.md"), value, { mode: 0o600 });
+    };
+    function restore(_event: unknown, ctx: ExtensionContext) {
+        for (const entry of ctx.sessionManager.getBranch().toReversed()) {
+            if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+            const reply = text(entry.message);
+            if (reply) return write(reply);
+        }
+        write("");
     }
-  });
-
-  pi.on("session_tree", (_event, ctx) => {
-    writeLastAssistantText(ctx);
-  });
-
-  pi.on("session_shutdown", () => {
-    if (previousStateFile === undefined) delete process.env.PI_PROMPT_EDITOR_LAST_ASSISTANT_FILE;
-    else process.env.PI_PROMPT_EDITOR_LAST_ASSISTANT_FILE = previousStateFile;
-    fs.rmSync(STATE_FILE, { force: true });
-  });
+    pi.on("session_start", (event, ctx) => {
+        previous = process.env[key];
+        dir = mkdtempSync(join(tmpdir(), "pi-prompt-"));
+        process.env[key] = join(dir, "last.md");
+        restore(event, ctx);
+    });
+    pi.on("session_tree", restore);
+    pi.on("message_end", ({ message }) => {
+        const reply = message.role === "assistant" && text(message);
+        if (reply) write(reply);
+    });
+    pi.on("session_shutdown", () => {
+        if (!dir) return;
+        if (previous === undefined) delete process.env[key];
+        else process.env[key] = previous;
+        rmSync(dir, { recursive: true, force: true });
+        dir = undefined;
+    });
 }

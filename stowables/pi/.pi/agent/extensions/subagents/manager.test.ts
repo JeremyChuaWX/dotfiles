@@ -113,6 +113,35 @@ describe("Manager", () => {
         assert.equal(manager.list().length, 0);
     });
 
+    it("does not free a cancelled runner's slot until it exits, even on another spawn", async () => {
+        const { manager, runner, delivered } = setup({ maxActive: 1 });
+        const a = manager.spawn(config());
+        const b = manager.spawn(config({ task: "second" }));
+        const cancelling = manager.cancel([a.id]);
+        const c = manager.spawn(config({ task: "third" }));
+        assert.equal(runner.started.length, 1);
+        assert.deepEqual(manager.list().map(j => j.id), [b.id, c.id]);
+        runner.started[0].resolve({ ...ok(), error: "Child stopped: aborted" });
+        assert.equal((await cancelling)[0].state, "cancelled");
+        assert.deepEqual(delivered, []);
+        assert.equal(runner.started[1].config.task, "second");
+        runner.started[1].resolve(ok());
+        await flush();
+        runner.started[2].resolve(ok());
+        await flush();
+    });
+
+    it("reports a resolved provider error as failure and retains incomplete text", async () => {
+        const { manager, runner, delivered } = setup();
+        manager.spawn(config());
+        runner.started[0].resolve({ ...ok("incomplete"), error: "provider error", partial: true });
+        await flush();
+        assert.equal(delivered[0].status, "failed");
+        assert.equal(delivered[0].partial, true);
+        assert.equal(delivered[0].text, "incomplete");
+        assert.equal(delivered[0].error, "provider error");
+    });
+
     it("cancelling a queued job removes it without ever running it", async () => {
         const { manager, runner, delivered } = setup({ maxActive: 1 });
         manager.spawn(config());
@@ -250,7 +279,8 @@ describe("Manager", () => {
     it("shutdown gives up waiting on a child that never settles", async (t) => {
         t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
         const { manager, runner } = setup();
-        manager.spawn(config());
+        const completions: JobResult[] = [];
+        manager.spawn(config(), result => completions.push(result));
         let done = false;
         const pending = manager.shutdown().then(() => {
             done = true;
@@ -259,6 +289,10 @@ describe("Manager", () => {
         t.mock.timers.tick(5_000);
         await pending;
         assert.equal(done, true);
+        assert.deepEqual(completions.map(r => r.status), ["cancelled"]);
+        runner.started[0].resolve(ok("late"));
+        await flush();
+        assert.equal(completions.length, 1);
         assert.throws(() => manager.spawn(config()), /shutting down/);
     });
 });

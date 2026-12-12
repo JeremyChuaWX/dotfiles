@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { it, type TestContext } from "node:test";
 import type { ExtensionAPI, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { WebOutputRetention } from "./output-retention.ts";
-import registerSearch from "./search.ts";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { dirname } from "node:path";
+import { WebOutput } from "./output.ts";
+import registerSearch, { formatResults } from "./index.ts";
 
 type AuthResult = Awaited<ReturnType<ExtensionToolContext["modelRegistry"]["getProviderAuth"]>>;
 
@@ -27,17 +29,13 @@ function setup(t: TestContext, options: {
         },
     } as unknown as ExtensionToolContext;
     let tool: ToolDefinition | undefined;
-    const retention = new WebOutputRetention();
-    t.after(async () => { await retention.cleanup(); });
     registerSearch({
-        on() {},
+        on(name: string, handler: () => Promise<void>) { if (name === "session_shutdown") t.after(handler); },
         registerTool(value: ToolDefinition) { tool = value; },
-    } as unknown as ExtensionAPI, {
-        fetch: async (input, init) => {
-            requests.push({ url: String(input), headers: new Headers(init?.headers), body: JSON.parse(String(init?.body)) });
-            return Response.json({ results: [{ title: "Result", url: "https://example.com" }] }, { status: options.status ?? 200 });
-        },
-    }, retention);
+    } as unknown as ExtensionAPI, async (input, init) => {
+        requests.push({ url: String(input), headers: new Headers(init?.headers), body: JSON.parse(String(init?.body)) });
+        return Response.json({ results: [{ title: "Result", url: "https://example.com" }] }, { status: options.status ?? 200 });
+    });
     assert.ok(tool);
     const registeredTool = tool;
     return {
@@ -104,4 +102,46 @@ it("directs rejected authentication to Pi's login flow", async (t) => {
         const f = setup(t, { status });
         await assert.rejects(f.search(), /authentication was rejected.*\/login in Pi.*Codex legacy/);
     }
+});
+
+it("preserves prose and maps only known, deduplicated source references", () => {
+    const results = Array.from({ length: 12 }, (_, i) => ({ url: `https://example.com/${i}`, ref_id: `turn0search${i}` }));
+    results[11].url = results[0].url;
+    const { text, sources } = formatResults("query", {
+        results, output: "Please cite this. Excited! \uE200cite\uE202turn0search0\uE202turn0search1\uE201 [turn0search11] [turn0search10]",
+    });
+    assert.match(text, /Please cite this\. Excited! \[1\] \[2\] \[1\]/);
+    assert.doesNotMatch(text, /turn0search/);
+    assert.equal(sources.length, 10);
+});
+
+it("bounds previews including their notices and keeps private complete output only for the session", async t => {
+    const output = new WebOutput();
+    t.after(() => output.cleanup());
+    assert.deepEqual(await output.retain("small"), { text: "small", truncated: false });
+    for (const text of ["a\n".repeat(3000), "🍊\n".repeat(12000), "🍊".repeat(15000)]) {
+        const preview = await output.retain(text);
+        assert.ok(preview.truncated && preview.fullOutputPath);
+        assert.ok(Buffer.byteLength(preview.text) <= 51200 && preview.text.split("\n").length <= 2000);
+        assert.ok(preview.text.includes(preview.fullOutputPath));
+        assert.equal(readFileSync(preview.fullOutputPath, "utf8"), text);
+        assert.equal(statSync(preview.fullOutputPath).mode & 0o777, 0o600);
+        assert.equal(statSync(dirname(preview.fullOutputPath)).mode & 0o777, 0o700);
+    }
+    const saved = await output.retain("x".repeat(60000));
+    const pending = output.retain("y".repeat(60000));
+    await output.cleanup();
+    assert.ok(saved.fullOutputPath && !existsSync(saved.fullOutputPath));
+    assert.equal((await pending).fullOutputPath, undefined);
+    assert.match((await output.retain("x".repeat(60000))).text, /session closed/);
+});
+
+it("enforces per-result and aggregate limits even for concurrent writes", async t => {
+    const output = new WebOutput();
+    t.after(() => output.cleanup());
+    const max = "x".repeat(10 * 1024 * 1024);
+    assert.match((await output.retain(max + "a")).text, /per-result quota/);
+    const results = await Promise.all(Array.from({ length: 6 }, () => output.retain(max)));
+    assert.equal(results.filter(result => result.fullOutputPath).length, 5);
+    assert.match(results[5].text, /session quota/);
 });

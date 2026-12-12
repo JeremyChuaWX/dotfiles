@@ -3,11 +3,11 @@
 Ported from [pui](https://github.com/JeremyChuaWX/pui) (`src/modules/web`) into a standalone pi extension.
 Registers `web_search`.
 
-`web_search` calls the ChatGPT Codex standalone search endpoint, which runs searches server-side
-without model inference, so searches consume no model tokens.
+`web_search` calls the ChatGPT Codex standalone `/backend-api/codex/alpha/search` endpoint.
+It makes no separate model inference request. Results still count toward the parent model's context.
 
-Authentication always uses Pi's **Codex legacy** login (`openai-codex`), regardless of the active
-model. Sign in with `/login` in Pi. Credentials are resolved through Pi's model registry on every
+Authentication always uses Pi's **Codex** login (`openai-codex`), regardless of the active
+model. Sign in with `/login openai-codex` in Pi. Credentials are resolved through Pi's model registry on every
 search, including OAuth refresh; the extension does not read credential files directly.
 There are no `CODEX_ACCESS_TOKEN` / `WEB_SEARCH_MODEL` overrides or Codex CLI credential fallback.
 
@@ -16,7 +16,5 @@ formatted result exceeds that, the extension may retain it in a private temporar
 include the path in the result. Retention is best-effort and capped at 10 MiB per result and 50 MiB
 per session; retained files are removed at session shutdown.
 
-## Port notes
-
-- pui's `web_crawl` tool was not ported (it needs `FIRECRAWL_API_KEY`). To add it back, copy
-  `src/modules/web/crawl.ts` from pui and register it in `index.ts`.
+`index.ts` handles search and source references. `output.ts` owns private files and quotas.
+The extension does not register a crawler.

@@ -1,162 +1,108 @@
 import { randomUUID } from "node:crypto";
-import * as os from "node:os";
-import * as path from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { Manager, seconds } from "./manager.ts";
-import { profiles } from "./profiles/index.ts";
-import { SUBAGENT_JOBS_CHANNEL, type Job, type JobConfig, type JobResult, type SubagentJobsEvent } from "./protocol.ts";
+import { profiles } from "./profiles.ts";
+import { SUBAGENT_JOBS_CHANNEL, type JobConfig, type JobResult } from "./protocol.ts";
 import { prepareResultMessage, renderResultMessage } from "./result-message.ts";
 import { createRunner } from "./subagent.ts";
 import { registerSubagentUI } from "./ui.ts";
 
-const MAX_ACTIVE = clamp(Number(process.env.PI_SUBAGENT_MAX_ACTIVE) || 4, 1, 64);
-const MAX_QUEUED = 16;
+const maxActive = Math.min(64, Math.max(1, Math.floor(Number(process.env.PI_SUBAGENT_MAX_ACTIVE) || 4)));
+const content = (text: string) => [{ type: "text" as const, text }];
 
-function clamp(n: number, lo: number, hi: number): number {
-    return Math.min(hi, Math.max(lo, n));
+async function blocking(manager: Manager, config: JobConfig, signal?: AbortSignal) {
+    const result = Promise.withResolvers<JobResult>();
+    const { id } = manager.spawn(config, result.resolve);
+    const abort = () => {
+        result.reject(new Error(`[${id}] cancelled.`)); // Don't wait for a stuck runner.
+        try { void manager.cancel([id]); } catch { /* Already finished. */ }
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) abort();
+    try { return await result.promise; }
+    finally { signal?.removeEventListener("abort", abort); }
 }
 
-/** "provider/model-id" as written in a profile. */
-function splitModel(spec: string): [string, string] {
-    const slash = spec.indexOf("/");
-    return [spec.slice(0, slash), spec.slice(slash + 1)];
-}
-
-/** Use the same queue as background jobs, but await the outcome and follow the parent tool's abort signal. */
-async function runBlocking(manager: Manager, config: JobConfig, signal?: AbortSignal): Promise<JobResult> {
-    if (signal?.aborted) throw new Error("Subagent cancelled before start.");
-    let onAbort: (() => void) | undefined;
-    try {
-        return await new Promise<JobResult>((resolve, reject) => {
-            const job = manager.spawn(config, resolve);
-            onAbort = () => {
-                // The job may have just finished. Cancellation must never throw from an event listener.
-                try { void manager.cancel([job.id]).catch(() => {}); } catch { /* Already settled. */ }
-                reject(new Error(`[${job.id}] cancelled.`));
-            };
-            signal?.addEventListener("abort", onAbort, { once: true });
-            if (signal?.aborted) onAbort();
-        });
-    } finally {
-        if (onAbort) signal?.removeEventListener("abort", onAbort);
+export default function subagents(pi: ExtensionAPI, deps = { createRunner }) {
+    let current: { manager: Manager; dir: string } | undefined;
+    function active() {
+        if (!current) throw new Error("Subagents are not ready: no session has started.");
+        return current;
     }
-}
-
-export interface SubagentExtensionDeps {
-    createRunner: typeof createRunner;
-}
-
-export default function subagents(pi: ExtensionAPI, deps: SubagentExtensionDeps = { createRunner }) {
-    let manager: Manager | undefined;
-    let resultDir: string;
-
-    pi.registerMessageRenderer("subagent-result", renderResultMessage);
-
-    /** One manager per session/branch; retire the old manager before replacing it. */
+    const shutdown = () => {
+        const previous = current;
+        current = undefined;
+        return previous?.manager.shutdown();
+    };
     const start = async (_event: unknown, ctx: ExtensionContext) => {
-        await manager?.shutdown();
-        registerSubagentUI(pi, ctx);
+        await shutdown();
         const sessionId = ctx.sessionManager.getSessionId();
-        const dir = path.join(os.tmpdir(), "pi-subagents", sessionId, randomUUID());
-        resultDir = dir;
-        const publishJobs = (jobs: Job[]) => {
-            const event: SubagentJobsEvent = {
-                sessionId,
-                jobs: jobs.filter((job) => job.state === "queued" || job.state === "running"),
-            };
-            pi.events.emit(SUBAGENT_JOBS_CHANNEL, event);
-        };
-        manager = new Manager({
-            maxActive: MAX_ACTIVE,
-            maxQueued: MAX_QUEUED,
-            run: deps.createRunner({ resolveModel: (spec) => ctx.modelRegistry.find(...splitModel(spec)) }),
-            deliver: (result) => {
+        const dir = join(tmpdir(), "pi-subagents", sessionId, randomUUID());
+        registerSubagentUI(pi, ctx);
+        const manager = new Manager({
+            maxActive, maxQueued: 16,
+            run: deps.createRunner(ctx, ({ provider, model, usage }) => {
+                if (current?.manager === manager) pi.appendUsage({ kind: "subagent", provider, model, usage });
+            }),
+            deliver(result) {
                 const message = prepareResultMessage(result, dir);
                 pi.sendMessage({ customType: "subagent-result", ...message, display: true }, { deliverAs: "steer", triggerTurn: true });
             },
-            onChange: publishJobs,
+            onChange(jobs) {
+                if (current?.manager === manager) pi.events.emit(SUBAGENT_JOBS_CHANNEL, { sessionId, jobs });
+            },
         });
-        publishJobs([]);
+        current = { manager, dir };
+        pi.events.emit(SUBAGENT_JOBS_CHANNEL, { sessionId, jobs: [] });
     };
     pi.on("session_start", start);
     pi.on("session_tree", start);
-    pi.on("session_shutdown", async () => {
-        const current = manager;
-        manager = undefined;
-        await current?.shutdown();
-    });
+    pi.on("session_shutdown", shutdown);
+    pi.registerMessageRenderer("subagent-result", renderResultMessage);
 
-    const getManager = (): Manager => {
-        if (!manager) throw new Error("Subagents are not ready: no session has started.");
-        return manager;
-    };
-
-    for (const profile of profiles) {
+    for (const { config, blocking: wait, ...tool } of profiles) {
         pi.registerTool({
-            name: profile.name,
-            label: profile.label,
-            description: profile.description,
-            promptSnippet: profile.promptSnippet,
-            promptGuidelines: profile.promptGuidelines,
+            ...tool,
             parameters: Type.Object({
                 task: Type.String({ description: "Focused, self-contained task for the subagent." }),
                 cwd: Type.Optional(Type.String({ description: "Working directory. Defaults to the current one." })),
             }),
-            async execute(_id, params, signal, _update, ctx) {
-                const owner = getManager();
-                const dir = resultDir;
-                const config: JobConfig = {
-                    ...profile.config,
-                    profile: profile.name,
-                    task: params.task,
-                    cwd: params.cwd ? path.resolve(ctx.cwd, params.cwd) : ctx.cwd,
-                };
-                if (profile.blocking) {
-                    const result = await runBlocking(owner, config, signal);
-                    const message = prepareResultMessage(result, dir);
-                    if (result.status !== "completed") throw new Error(message.content);
-                    return { content: [{ type: "text", text: message.content }], details: message.details };
-                }
+            async execute(_id, { task, cwd }, signal, _update, ctx) {
                 if (signal?.aborted) throw new Error("Subagent cancelled before start.");
-                const job = owner.spawn(config);
-                return {
-                    content: [{ type: "text", text: `Started ${job.id} (${job.state}). Its result will be injected when ready; do not wait or poll.` }],
-                    details: job,
-                };
+                const { manager, dir } = active();
+                const job = { ...config, profile: tool.name, task, cwd: resolve(ctx.cwd, cwd ?? ".") };
+                if (!wait) {
+                    const details = manager.spawn(job);
+                    return { content: content(`Started ${details.id} (${details.state}). Its result will be injected when ready; do not wait or poll.`), details };
+                }
+                const result = await blocking(manager, job, signal);
+                const message = prepareResultMessage(result, dir);
+                if (result.status !== "completed") throw new Error(message.content);
+                return { content: content(message.content), details: message.details };
             },
         });
     }
-
     pi.registerTool({
-        name: "subagent_cancel",
-        label: "Cancel Subagents",
+        name: "subagent_cancel", label: "Cancel Subagents", promptSnippet: "Cancel subagent jobs",
         description: "Cancel queued or running subagent jobs and return their final state. Cancelled background jobs emit no result message.",
-        promptSnippet: "Cancel subagent jobs",
         parameters: Type.Object({ ids: Type.Array(Type.String(), { minItems: 1, maxItems: 64 }) }),
-        async execute(_id, params) {
-            const jobs = await getManager().cancel(params.ids);
-            return {
-                content: [{ type: "text", text: jobs.map((job) => `[${job.id}] ${job.state}`).join("\n") }],
-                details: { jobs },
-            };
+        async execute(_id, { ids }) {
+            const jobs = await active().manager.cancel(ids);
+            return { content: content(jobs.map(j => `[${j.id}] ${j.state}`).join("\n")), details: { jobs } };
         },
     });
-
     pi.registerTool({
-        name: "subagent_list",
-        label: "List Subagents",
+        name: "subagent_list", label: "List Subagents", promptSnippet: "List active subagent jobs without waiting",
         description: "Return an immediate snapshot of queued and running subagent jobs. Never use this tool to wait or poll for completion.",
-        promptSnippet: "List active subagent jobs without waiting",
         promptGuidelines: ["Use subagent_list only for a requested status snapshot; never poll it while waiting for subagents."],
         parameters: Type.Object({}),
         async execute() {
-            const jobs = getManager().list();
-            const now = Date.now();
-            const text = jobs.length
-                ? jobs.map((job) => `[${job.id}] ${job.state} ${seconds(now - (job.startedAt ?? job.createdAt))}: ${job.task.slice(0, 80)}`).join("\n")
-                : "No active subagent jobs.";
-            return { content: [{ type: "text", text }], details: { jobs } };
+            const jobs = active().manager.list();
+            const lines = jobs.map(j => `[${j.id}] ${j.state} ${seconds(Date.now() - (j.startedAt ?? j.createdAt))}: ${j.task.slice(0, 80)}`);
+            return { content: content(lines.join("\n") || "No active subagent jobs."), details: { jobs } };
         },
     });
 }

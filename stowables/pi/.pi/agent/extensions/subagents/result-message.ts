@@ -1,95 +1,56 @@
-import * as fs from "node:fs";
-import * as path from "node:path";
-import { getMarkdownTheme, keyHint, type MessageRenderer } from "@earendil-works/pi-coding-agent";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { getMarkdownTheme, type MessageRenderer } from "@earendil-works/pi-coding-agent";
 import { Box, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
 import { seconds } from "./manager.ts";
 import type { JobResult } from "./protocol.ts";
 
-/** Inline text beyond this is cut; the full text is always on disk. */
-const INLINE_LIMIT = 16 * 1024;
-
-/** Persisted with the tool result or background message; everything the renderer needs. */
-export interface SubagentResultDetails {
-    id: string;
-    profile: string;
-    task: string;
-    status: JobResult["status"];
-    runtimeMs: number;
-    partial: boolean;
-    totalTokens?: number;
-    error?: string;
-    location: string;
-    preview: string;
-}
-
-export interface PreparedResultMessage {
-    content: string;
-    details: SubagentResultDetails;
-}
-
-/** "completed in 11s, 2k tokens, partial output" */
-function summary(details: SubagentResultDetails): string {
-    const tokens = details.totalTokens === undefined ? "" : `, ${Math.round(details.totalTokens / 1000)}k tokens`;
-    return `${details.status} in ${seconds(details.runtimeMs)}${tokens}${details.partial ? ", partial output" : ""}`;
-}
-
-function writeOutput(dir: string, id: string, text: string): string {
-    const location = path.join(dir, `${id}.md`);
+function save(dir: string, id: string, text: string) {
+    const path = join(dir, `${id}.md`);
     try {
-        fs.mkdirSync(dir, { recursive: true });
-        fs.writeFileSync(location, text, "utf8");
-        return location;
-    } catch (error) {
-        return `not written (${error instanceof Error ? error.message : String(error)})`;
-    }
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        writeFileSync(path, text, { mode: 0o600, flag: "wx" });
+        return path;
+    } catch (error) { return `not written (${error instanceof Error ? error.message : error})`; }
 }
 
-/** Persist the complete output and prepare bounded content for tool results or background messages. */
-export function prepareResultMessage(result: JobResult, dir: string): PreparedResultMessage {
-    const { job } = result;
-    const body = result.error ? `Error: ${result.error}\n\n${result.text}` : result.text;
-    const details: SubagentResultDetails = {
-        id: job.id,
-        profile: job.profile,
-        task: job.task,
-        status: result.status,
-        runtimeMs: result.runtimeMs,
-        partial: result.partial,
-        totalTokens: result.usage?.totalTokens,
-        error: result.error,
-        location: writeOutput(dir, job.id, result.text || (result.error ?? "")),
-        preview: body.length > INLINE_LIMIT ? `${body.slice(0, INLINE_LIMIT)}\n\n[truncated; read the full output file]` : body,
-    };
-    const header = `[${details.id}] ${summary(details)}\nTask: ${details.task}\nFull output: ${details.location}`;
-    return { content: `${header}\n\n${details.preview}`.trimEnd(), details };
+function summary({ status, runtimeMs, partial, totalTokens }: Details): string {
+    const tokens = totalTokens === undefined ? "" : `, ${Math.round(totalTokens / 1000)}k tokens`;
+    return `${status} in ${seconds(runtimeMs)}${tokens}${partial ? ", partial output" : ""}`;
 }
 
-function compactTask(task: string): string {
-    const oneLine = task.replace(/\s+/g, " ").trim();
-    return oneLine.length > 120 ? `${oneLine.slice(0, 117)}...` : oneLine;
+type Details = Pick<JobResult, "status" | "runtimeMs" | "partial" | "error"> & {
+    id: string; profile: string; task: string; totalTokens?: number; location: string; preview: string;
+};
+
+export function prepareResultMessage(result: JobResult, dir: string) {
+    const { job: { id, profile, task }, status, runtimeMs, partial, error, text, usage } = result;
+    const body = error ? `Error: ${error}\n\n${text}` : text;
+    const location = save(dir, id, text || error || "");
+    const preview = body.length > 16384 ? body.slice(0, 16384).replace(/[\uD800-\uDBFF]$/, "") + "\n\n[truncated; read the full output file]" : body;
+    const details = { id, profile, task, status, runtimeMs, partial, totalTokens: usage?.totalTokens, error, location, preview };
+    const content = `[${id}] ${summary(details)}\nTask: ${task}\nFull output: ${location}\n\n${preview}`.trimEnd();
+    return { content, details };
 }
 
-/** Only background completion messages need custom rendering; tool results use Pi's built-in renderer. */
-export const renderResultMessage: MessageRenderer<SubagentResultDetails> = (message, { expanded, outputPad }, theme) => {
-    const details = message.details;
+// Only background completions need a renderer; blocking calls use Pi's native tool preview.
+export const renderResultMessage: MessageRenderer<Details> = ({ details }, { expanded, outputPad, keyHint }, theme) => {
     if (!details?.id) return undefined;
-
-    const succeeded = details.status === "completed";
-    const color = succeeded ? "success" : "error";
-    const icon = succeeded ? "✓" : details.status === "timed_out" ? "⏱" : "✗";
-    const box = new Box(outputPad, 1, (text) => theme.bg(succeeded ? "toolSuccessBg" : "toolErrorBg", text));
-    box.addChild(new Text(`${theme.fg(color, icon)} ${theme.fg("toolTitle", theme.bold(`[${details.id}]`))} ${theme.fg("dim", summary(details))}`, 0, 0));
-
-    if (!expanded) {
-        const hint = keyHint("app.tools.expand", "to expand");
-        box.addChild(new Text(`${theme.fg("dim", `Task: ${compactTask(details.task)} (`)}${hint}${theme.fg("dim", ")")}`, 0, 0));
-        return box;
-    }
-
-    box.addChild(new Text(`${theme.fg("muted", "Task:")} ${details.task}\n${theme.fg("muted", "Full output:")} ${details.location}`, 0, 0));
-    if (details.preview) {
-        box.addChild(new Spacer(1));
-        box.addChild(new Markdown(details.preview, 0, 0, getMarkdownTheme()));
+    const { id, status, task, preview, location } = details;
+    const ok = status === "completed";
+    const icon = theme.fg(ok ? "success" : "error", ok ? "✓" : status === "timed_out" ? "⏱" : "✗");
+    const box = new Box(outputPad, 1, text => theme.bg(ok ? "toolSuccessBg" : "toolErrorBg", text));
+    box.addChild(new Text(`${icon} ${theme.fg("toolTitle", theme.bold(`[${id}]`))} ${theme.fg("dim", summary(details))}`, 0, 0));
+    if (expanded) {
+        box.addChild(new Text(`${theme.fg("muted", "Task:")} ${task}\n${theme.fg("muted", "Full output:")} ${location}`, 0, 0));
+        if (preview) {
+            box.addChild(new Spacer(1));
+            box.addChild(new Markdown(preview, 0, 0, getMarkdownTheme()));
+        }
+    } else {
+        const line = task.replace(/\s+/g, " ").trim();
+        const short = line.length > 120 ? `${line.slice(0, 117)}...` : line;
+        box.addChild(new Text(`${theme.fg("dim", `Task: ${short}`)} (${keyHint("app.tools.expand", "to expand")})`, 0, 0));
     }
     return box;
 };
