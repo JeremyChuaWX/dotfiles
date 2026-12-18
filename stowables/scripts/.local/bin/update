@@ -1,27 +1,172 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/usr/bin/env zsh
+# Update everything on this machine that the dotfiles know how to update.
+#
+#   update            pull the dotfiles, then run every module that applies here
+#   update NAME...    run only these modules
+#   update --list     show the modules in the order they run, and why any is skipped here
+#
+# A module is a directory under stowables/ or updateables/ with an update.zsh in it. That file
+# registers the module under the directory's name and defines its callbacks:
+#
+#   module nvim needs=bob,nvim after=brew,node
+#   nvim:update() { ... }     # required
+#   nvim:cleanup() { ... }    # optional: runs once every module has updated, last module first
+#
+#   os=macos|linux    the module is only for that system
+#   needs=A,B         the commands its callbacks run: the module is skipped while one is missing
+#   after=A,B         the modules that install or update those commands: they run first, and
+#                     the module is skipped if one of them failed
+#
+# A callback runs in a subshell of its own, in the module's directory, and stops at the first
+# command that fails. A module that fails does not stop the others.
 
-run() {
-    printf '\n==> %s\n' "$*"
-    "$@"
+zmodload zsh/datetime
+self=${0:A} dotfiles=${0:A:h:h:h:h:h}
+case $OSTYPE in
+    (darwin*) OS=macos ;;
+    (linux*) OS=linux ;;
+    (*) OS=$OSTYPE ;;
+esac
+typeset -a registered order visiting run
+typeset -A dir os needs after state note took
+
+die() { print -u2 "update: $*"; exit 2 }
+heading() { print -P "\n%B==> ${1//\%/%%}%b" }
+
+module() { # module NAME [os=macos|linux] [needs=COMMAND,...] [after=MODULE,...]
+    local name=$1 arg file=${loading#$dotfiles/}
+    [[ $name == $loading:h:t ]] || die "$file: a module is named after its directory, so not '$name'"
+    (( ! $+dir[$name] )) || die "$file: ${dir[$name]#$dotfiles/} already has a module '$name'"
+    registered+=($name) dir[$name]=$loading:h
+    for arg in ${@:2}; do
+        case $arg in
+            (os=(macos|linux)) os[$name]=${arg#os=} ;;
+            (needs=?*) needs[$name]=${arg#needs=} ;;
+            (after=?*) after[$name]=${arg#after=} ;;
+            (*) die "$file: '$arg' is not os=macos|linux, needs=COMMAND,... or after=MODULE,..." ;;
+        esac
+    done
 }
 
-script=${BASH_SOURCE[0]}
-[[ $script == */* ]] || script=$(command -v -- "$script")
-while [[ -L $script ]]; do
-    dir=$(cd -P "$(dirname -- "$script")" && pwd)
-    target=$(readlink "$script")
-    [[ $target == /* ]] && script=$target || script=$dir/$target
-done
-script_dir=$(cd -P "$(dirname -- "$script")" && pwd)
-dotfiles_dir=$(cd "$script_dir/../../../.." && pwd)
+load_modules() {
+    local name fn file
+    for loading in $dotfiles/{updateables,stowables}/*/update.zsh(N); do
+        name=$loading:h:t file=${loading#$dotfiles/}
+        source $loading
+        (( $+dir[$name] )) || die "$file: no 'module $name' line"
+        (( $+functions[${name}:update] )) || die "$file: no ${name}:update function"
+        for fn in ${(M)${(k)functions}:#${name}:*}; do
+            [[ $fn == ${name}:(update|cleanup) ]] || die "$file: $fn is not a hook: the hooks are update and cleanup"
+        done
+    done
+    for name in $registered; do visit $name; done
+}
 
-run git -C "$dotfiles_dir" pull --ff-only --autostash
-run "$script_dir/env-pull" || echo "skipping ~/.env: env-pull failed"
-run brew update
-run brew upgrade --cask --greedy -y
-run npm -g update
-run bob update nightly
-run "$script_dir/../../../nvim/.config/nvim/update"
-run brew autoremove
-run brew cleanup --prune=all
+visit() { # add module $1 to the order, after the modules it names in after=
+    local dep
+    (( ${order[(Ie)$1]} )) && return
+    (( ${visiting[(Ie)$1]} )) && die "these modules are after each other: ${(j: -> :)visiting} -> $1"
+    visiting+=($1)
+    for dep in ${(s:,:)after[$1]}; do
+        (( $+dir[$dep] )) && visit $dep # a module that does not exist cannot hold this one up
+    done
+    visiting[-1]=()
+    order+=($1)
+}
+
+unmet() { # why module $1 cannot run on this machine; prints nothing if it can
+    local cmd
+    [[ -z $os[$1] || $os[$1] == $OS ]] || { print "only for $os[$1]"; return }
+    rehash # an earlier module may have installed it
+    for cmd in ${(s:,:)needs[$1]}; do
+        (( $+commands[$cmd] )) || { print "needs $cmd"; return }
+    done
+}
+
+hook() { # hook MODULE update|cleanup: run the callback and record how it went
+    local start=$EPOCHREALTIME code
+    heading "$1${${2:#update}:+ $2}"
+    ( setopt err_exit pipe_fail; cd $dir[$1]; ${1}:$2 )
+    code=$?
+    (( took[$1] += EPOCHREALTIME - start ))
+    if (( code )); then
+        state[$1]=failed note[$1]="$2 exited $code"
+    else
+        state[$1]=ok
+    fi
+}
+
+pull_dotfiles() { # the dotfiles first: they hold this script and the modules
+    local before=$(git -C $dotfiles rev-parse HEAD 2>/dev/null)
+    heading dotfiles
+    if ! git -C $dotfiles pull --ff-only --autostash; then
+        state[dotfiles]=failed note[dotfiles]="git pull failed"
+    elif [[ $(git -C $dotfiles rev-parse HEAD) == $before ]]; then
+        state[dotfiles]=ok
+    elif $dotfiles/stowables/setup.sh; then
+        UPDATE_PULLED=1 exec $self # the pull may have changed this script: start again as the new one
+    else
+        state[dotfiles]=failed note[dotfiles]="stowing failed"
+    fi
+}
+
+list() {
+    local name why
+    for name in $order; do
+        why=$(unmet $name)
+        print -r -- ${(r:9:)name} ${(r:22:)${dir[$name]#$dotfiles/}} \
+            ${os[$name]:+os=$os[$name]} ${needs[$name]:+needs=$needs[$name]} ${after[$name]:+after=$after[$name]} \
+            ${why:+"(skipped here: $why)"}
+    done
+}
+
+summary() {
+    local name colour seconds
+    local -A colours=(ok green failed red skipped yellow)
+    heading summary
+    for name in ${state[dotfiles]:+dotfiles} $run; do
+        seconds=${took[$name]:+${$(( took[$name] + 0.5 ))%.*}}
+        colour=$colours[${state[$name]/blocked/skipped}]
+        print -P -- "%F{$colour}${(r:8:)${state[$name]/blocked/skipped}}%f ${(r:9:)name} ${note[$name]:-${seconds:+${seconds}s}}"
+    done
+}
+
+case $1 in
+    (-h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' $self; exit ;;
+    (--list) load_modules; list; exit ;;
+    (-*) die "unknown option $1; see update --help" ;;
+esac
+
+if (( $# == 0 )); then
+    if [[ -n $UPDATE_PULLED ]]; then state[dotfiles]=ok; else pull_dotfiles; fi
+fi
+load_modules
+for name; do
+    (( $+dir[$name] )) || die "no module '$name'; update --list shows them"
+done
+if (( $# )); then run=(${order:*argv}); else run=($order); fi
+
+for name in $run; do
+    why=$(unmet $name)
+    if [[ -n $why ]]; then
+        state[$name]=skipped note[$name]=$why
+        continue
+    fi
+    for dep in ${(s:,:)after[$name]}; do
+        case $state[$dep] in
+            (failed) why="$dep failed" ;;
+            (blocked) why="$dep was skipped" ;;
+        esac
+    done
+    if [[ -n $why ]]; then
+        state[$name]=blocked note[$name]=$why # skipped because of a failure, so the run has failed
+    else
+        hook $name update
+    fi
+done
+for name in ${(Oa)run}; do
+    [[ $state[$name] == ok ]] && (( $+functions[${name}:cleanup] )) && hook $name cleanup
+done
+
+summary
+[[ -z ${(M)state:#(failed|blocked)} ]] # the exit status: whether everything that ran succeeded

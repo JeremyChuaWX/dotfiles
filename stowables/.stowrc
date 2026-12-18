@@ -1,3 +1,4 @@
 --ignore=\.stow-package
 --ignore=node_modules
+--ignore=update\.zsh
 --target=~

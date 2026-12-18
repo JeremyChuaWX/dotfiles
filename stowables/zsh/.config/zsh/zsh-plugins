@@ -1,4 +1,4 @@
-# Plugins, cloned into ./plugins by ./install-plugins. They load after the first prompt is
+# Plugins, cloned into ./plugins by `update zsh`. They load after the first prompt is
 # drawn, which is most of why the shell starts fast: zle-line-init in zsh-prompt calls load_plugins.
 
 zstyle ':fzf-tab:complete:*' fzf-flags ${(Q)${(Z:nC:)FZF_DEFAULT_OPTS}}

@@ -21,7 +21,8 @@ for pkg in */; do
     for dir in "$pkg"*/; do
         [ -d "$dir" ] && mkdir -p "$TARGET_DIR/${dir#"$pkg"}"
     done
-    stow --ignore='\.stow-package' --ignore='node_modules' "$pkg" -t "$TARGET_DIR"
+    # restow, so that links to files that have since been deleted are removed
+    stow -R --ignore='\.stow-package' --ignore='node_modules' --ignore='update\.zsh' "$pkg" -t "$TARGET_DIR"
 done
 
 echo

@@ -1,4 +1,4 @@
-# Interactive shells. The environment is in ~/.zshenv; ./install-plugins fetches the plugins.
+# Interactive shells. The environment is in ~/.zshenv; `update zsh` fetches the plugins.
 # Only what the first prompt needs runs up front: completion and the plugins load
 # once that prompt is on screen (see zsh-plugins).
 

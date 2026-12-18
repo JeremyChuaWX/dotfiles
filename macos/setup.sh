@@ -44,7 +44,7 @@ echo "applying rex settings"
 "$HOME/.config/rex/apply-settings"
 
 echo "installing zsh plugins"
-"$HOME/.config/zsh/install-plugins"
+"$HOME/.local/bin/update" zsh
 
 PI_AGENT_DIR="$HOME/.pi/agent"
 PI_SETTINGS="$PI_AGENT_DIR/settings.json"
@@ -86,4 +86,4 @@ fi
 
 echo "pull .env from icloud"
 # a local copy, not a symlink: shells reading iCloud at startup can hang
-"$HOME/.local/bin/env-pull" || echo "skipping ~/.env: env-pull failed"
+"$HOME/.local/bin/update" env || echo "skipping ~/.env: update env failed"
