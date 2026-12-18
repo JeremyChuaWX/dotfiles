@@ -1,7 +1,6 @@
 # Functions, under descriptive names. zsh-aliases gives them their shorthands and zsh-keymaps their keys.
 
 mkcd() { mkdir -p $1 && cd $1 }
-fnm() { unfunction fnm; eval "$(fnm env --shell zsh --corepack-enabled)"; fnm "$@" }  # set up on first use: saves 4 ms a shell
 
 fuzzy_open() {  # ctrl-f: cd to the directory, or edit the file, picked in fzf
   local pick; pick=$(fd --hidden --exclude .git | fzf --exit-0 --query "$1" --preview 'less {}') || return

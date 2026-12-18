@@ -8,6 +8,7 @@ setopt combiningchars; disable log  # the two useful lines of /etc/zshrc, which 
 HISTFILE=$ZDOTDIR/.zsh_history HISTSIZE=1000000 SAVEHIST=1000000
 zle_highlight=(paste:none)
 [[ -t 0 ]] && stty stop undef  # ctrl-s must not freeze the terminal
+(( $+commands[fnm] )) && eval "$(fnm env --shell zsh)"  # this shell's own node version, for fnm use here and in what it starts
 
 source $ZDOTDIR/zsh-keymaps
 source $ZDOTDIR/zsh-prompt

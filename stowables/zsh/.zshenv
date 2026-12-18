@@ -16,7 +16,7 @@ export FZF_DEFAULT_OPTS="
 
 typeset -U path
 path=(
-  "${FNM_MULTISHELL_PATH:-$HOME/Library/Application Support/fnm/aliases/default}/bin"  # node: this shell's fnm use, else the default
+  "${FNM_MULTISHELL_PATH:-$HOME/Library/Application Support/fnm/aliases/default}/bin"  # node and npm's global binaries: the fnm shell we came from, else the default
   ~/.local/bin
   ~/.local/share/bob/nvim-bin  # neovim, managed by bob
   ~/go/bin
