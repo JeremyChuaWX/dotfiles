@@ -26,9 +26,8 @@ else
 fi
 
 echo "installing Node.js with fnm"
-fnm install --latest
-# Pi's development dependencies link through this stable global npm prefix.
-fnm default "$(fnm exec --using=latest node --version)"
+# the newest release, as fnm's default; Pi's development dependencies link through this stable global npm prefix
+"$DOTFILES_DIR/stowables/scripts/.local/bin/update" node
 # shells get node from the default alias (.zshenv); this script runs before they are set up
 export PATH="$HOME/Library/Application Support/fnm/aliases/default/bin:$PATH"
 
