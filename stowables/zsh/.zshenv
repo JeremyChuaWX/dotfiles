@@ -6,6 +6,7 @@ setopt no_global_rcs  # /etc/zprofile and /etc/zshrc cost 6 ms a shell; what we 
 
 export LANG=${LANG:-C.UTF-8}
 export XDG_CONFIG_HOME=~/.config XDG_DATA_HOME=~/.local/share XDG_CACHE_HOME=~/.cache
+export FNM_DIR="$HOME/Library/Application Support/fnm"  # stated, because on a new machine fnm would pick ~/.local/share/fnm
 export HOMEBREW_PREFIX=/opt/homebrew HOMEBREW_CELLAR=/opt/homebrew/Cellar HOMEBREW_REPOSITORY=/opt/homebrew
 export INFOPATH=/opt/homebrew/share/info:
 export EDITOR=nvim CLICOLOR=1 LSCOLORS=gxBxhxDxfxhxhxhxhxcxcx LESSOPEN='|~/.lessfilter %s'
@@ -16,7 +17,7 @@ export FZF_DEFAULT_OPTS="
 
 typeset -U path
 path=(
-  "$HOME/Library/Application Support/fnm/aliases/default/bin"  # node and npm's global binaries; `fnm default` switches version
+  "$FNM_DIR/aliases/default/bin"  # node and npm's global binaries; `fnm default` switches version
   ~/.local/bin
   ~/.local/share/bob/nvim-bin  # neovim, managed by bob
   ~/go/bin

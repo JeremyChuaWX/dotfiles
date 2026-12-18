@@ -26,10 +26,11 @@ else
 fi
 
 echo "installing Node.js with fnm"
-# the newest release, as fnm's default; Pi's development dependencies link through this stable global npm prefix
+# the directory and PATH entry .zshenv gives every shell, which this script runs too early to have;
+# Pi's development dependencies link through this global npm prefix
+export FNM_DIR="$HOME/Library/Application Support/fnm"
+export PATH="$FNM_DIR/aliases/default/bin:$PATH"
 "$DOTFILES_DIR/stowables/scripts/.local/bin/update" node
-# shells get node from the default alias (.zshenv); this script runs before they are set up
-export PATH="$HOME/Library/Application Support/fnm/aliases/default/bin:$PATH"
 
 echo "installing npm packages"
 source "$SCRIPT_DIR/npm.sh"
