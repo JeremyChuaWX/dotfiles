@@ -25,11 +25,12 @@ else
     echo "github CLI already authenticated"
 fi
 
-echo "initializing fnm and Node.js"
-eval "$(fnm env --shell bash)"
-fnm install --latest --use
+echo "installing Node.js with fnm"
+fnm install --latest
 # Pi's development dependencies link through this stable global npm prefix.
-fnm default "$(node --version)"
+fnm default "$(fnm exec --using=latest node --version)"
+# shells get node from the default alias (.zshenv); this script runs before they are set up
+export PATH="$HOME/Library/Application Support/fnm/aliases/default/bin:$PATH"
 
 echo "installing npm packages"
 source "$SCRIPT_DIR/npm.sh"
