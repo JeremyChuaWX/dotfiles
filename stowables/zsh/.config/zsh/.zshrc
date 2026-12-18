@@ -1,57 +1,20 @@
-setopt autocd
-setopt extendedglob
-setopt nomatch
-setopt menucomplete
-setopt interactive_comments
+# Interactive shells. The environment is in ~/.zshenv; ./install-plugins fetches the plugins.
+# Only what the first prompt needs runs up front: completion and the plugins load
+# once that prompt is on screen (see zsh-plugins).
 
-[[ -t 0 ]] && stty stop undef	# Disable ctrl-s to freeze terminal.
+setopt autocd extendedglob menucomplete interactivecomments nobeep
+setopt sharehistory histignorespace histignorealldups histsavenodups histfindnodups
+setopt combiningchars; disable log  # the two useful lines of /etc/zshrc, which .zshenv skips
+HISTFILE=$ZDOTDIR/.zsh_history HISTSIZE=1000000 SAVEHIST=1000000
+zle_highlight=(paste:none)
+[[ -t 0 ]] && stty stop undef  # ctrl-s must not freeze the terminal
 
-zle_highlight=('paste:none')
+source $ZDOTDIR/zsh-keymaps
+source $ZDOTDIR/zsh-prompt
+source $ZDOTDIR/zsh-completion
+source $ZDOTDIR/zsh-plugins
+source $ZDOTDIR/zsh-functions
+source $ZDOTDIR/zsh-aliases
 
-# beeping is annoying
-unsetopt BEEP
-
-# vim-mode
-bindkey -v
-export KEYTIMEOUT=10
-
-# colours
-autoload -Uz colors && colors
-export CLICOLOR=1
-export LSCOLORS=gxBxhxDxfxhxhxhxhxcxcx
-
-source "$ZDOTDIR/zsh-functions"
-source "$ZDOTDIR/zsh-plugins"
-
-# plugins needed before completion initialization
-zsh_add_plugin "${ZSH_PLUGINS_BEFORE_COMPINIT[@]}"
-
-# configs
-zsh_add_file "zsh-exports"
-zsh_add_file "zsh-history"
-zsh_add_file "zsh-completion"
-zsh_add_file "zsh-prompt"
-zsh_add_file "zsh-aliases"
-zsh_add_file "zsh-keymaps"
-zsh_add_file "zsh-surround"
-
-# autosuggestions
-ZSH_AUTOSUGGEST_BUFFER_MAX_SIZE=20
-ZSH_AUTOSUGGEST_STRATEGY=(history completion)
-ZSH_AUTOSUGGEST_HISTORY_IGNORE='(cd *|ls|ll|la)'
-
-# plugins loaded after completion initialization
-zsh_add_plugin "${ZSH_PLUGINS_AFTER_COMPINIT[@]}"
-
-# adhoc stuff (kept outside this dotfiles repo for secrets/dotenv vars)
-ZSH_ADHOC_ENV_FILE="$HOME/.env"
-if [[ -f "$ZSH_ADHOC_ENV_FILE" ]]; then
-    set -a
-    source "$ZSH_ADHOC_ENV_FILE"
-    set +a
-fi
-
-# rex: keep the server's own rex cli first on PATH (keep this last)
-if [[ -n "$REX_BIN_DIR" ]]; then
-    export PATH="$REX_BIN_DIR:$PATH"
-fi
+[[ -f ~/.env ]] && { set -a; source ~/.env; set +a }  # secrets, kept out of this repo
+[[ -n $REX_BIN_DIR ]] && path=($REX_BIN_DIR $path)   # rex terminals: the server's own cli first (keep last)

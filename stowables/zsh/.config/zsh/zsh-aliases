@@ -1,82 +1,79 @@
-if [[ $OSTYPE = "darwin"* ]] then
-    alias ls="gls"
-    alias head="ghead"
-fi
+# Shorthands. The functions they name are in zsh-functions.
 
-if (( $+commands[brew] )); then
-    alias brewu="brew update && brew upgrade"
-    alias brewc="brew cleanup --prune=all && brew autoremove"
-    alias brewl="brew list -1 | fzf"
-fi
+alias ls=gls  # GNU coreutils
+alias head=ghead
 
 # directories
-alias ll="ls -AlF --color=auto --group-directories-first --human-readable"
-alias ..="cd .."
-alias tt="tree --dirsfirst -C --gitignore -a -I .git | bat"
-alias ttt="tree --dirsfirst -C -a -I .git | bat"
+alias ll='ls -AlF --color=auto --group-directories-first --human-readable'
+alias ..='cd ..'
+alias tt='tree --dirsfirst -C --gitignore -a -I .git | bat'
+alias ttt='tree --dirsfirst -C -a -I .git | bat'
 
 # file manipulation
-alias rm="rm -v"
-alias mv="mv -v"
-alias cp="cp -v"
+alias rm='rm -v'
+alias mv='mv -v'
+alias cp='cp -v'
 
-# colourise grep output (good for log files)
-alias grep="grep --color=auto"
-alias egrep="egrep --color=auto"
-alias fgrep="fgrep --color=auto"
+# colourise grep output
+alias grep='grep --color=auto'
+alias egrep='egrep --color=auto'
+alias fgrep='fgrep --color=auto'
 
 # shortcuts
-alias dev="cd $HOME/dev/"
-alias dotf="cd $HOME/.dotfiles/"
-alias nconf="cd $HOME/.dotfiles/stowables/nvim/.config/nvim/"
-alias ppath="echo $PATH | tr '\:' '\n' | fzf"
-alias cap="cat_and_copy"
+alias dev='cd ~/dev'
+alias dotf='cd ~/.dotfiles'
+alias nconf='cd ~/.dotfiles/stowables/nvim/.config/nvim'
+alias ppath='print -l $path | fzf'
+alias cap=cat_and_copy
+alias pysrc='source ./.venv/bin/activate'
+
+# homebrew
+alias brewu='brew update && brew upgrade'
+alias brewc='brew cleanup --prune=all && brew autoremove'
+alias brewl='brew list -1 | fzf'
 
 # tmux
-alias t="fuzzy_tmux_session"
-alias tn="tmux_new_session"
-alias tm="tmux_many_new_sessions"
-alias tk="fuzzy_tmux_kill"
-alias tkk="tmux kill-server"
-alias tl="tmux ls"
+alias t=fuzzy_tmux_session
+alias tn=tmux_new_session
+alias tm=tmux_many_new_sessions
+alias tk=fuzzy_tmux_kill
+alias tkk='tmux kill-server'
+alias tl='tmux ls'
 
 # git
-alias gc="git_commit"
-alias gca="git commit --amend"
-alias gcan="git commit --amend --no-edit"
-alias gco="fuzzy_git_checkout"
-alias gcr="fuzzy_git_checkout_remote"
-alias gcO="git checkout"
-alias ga="fuzzy_git_add"
-alias gall="git add --all"
-alias gs="git status -sbu"
-alias gp="git push"
-alias gpr="git remote prune origin"
-alias gu="gpr && git pull"
-alias gl="git log --graph --oneline --decorate"
-alias gll="git log --graph --oneline --decorate --all"
-alias gb="git branch -va"
-alias gbc="git checkout -b"
-alias gbd="git branch -D"
-alias gbm="git branch -M"
-alias gd="fuzzy_git_diff"
-alias gf="git fetch"
-alias gss="git stash"
-alias gsp="git stash pop"
-alias gr="fuzzy_git_restore"
+alias gc=git_commit
+alias gca='git commit --amend'
+alias gcan='git commit --amend --no-edit'
+alias gco=fuzzy_git_checkout
+alias gcr=fuzzy_git_checkout_remote
+alias gcO='git checkout'
+alias ga=fuzzy_git_add
+alias gall='git add --all'
+alias gs='git status -sbu'
+alias gp='git push'
+alias gpr='git remote prune origin'
+alias gu='gpr && git pull'
+alias gl='git log --graph --oneline --decorate'
+alias gll='git log --graph --oneline --decorate --all'
+alias gb='git branch -va'
+alias gbc='git checkout -b'
+alias gbd='git branch -D'
+alias gbm='git branch -M'
+alias gd=fuzzy_git_diff
+alias gf='git fetch'
+alias gss='git stash'
+alias gsp='git stash pop'
+alias gr=fuzzy_git_restore
 
 # github
-alias ghb="gh browse"
-alias ghc="clone_from_github_cli"
-alias ghC="gh repo create --private --source=. --remote=origin --push"
-alias ghl="gh repo list --json 'nameWithOwner' --jq '.[].nameWithOwner' | fzf --bind \"enter:become(gh repo view {} --web)\""
+alias ghb='gh browse'
+alias ghc=clone_from_github_cli
+alias ghC='gh repo create --private --source=. --remote=origin --push'
+alias ghl='gh repo list --json nameWithOwner --jq ".[].nameWithOwner" | fzf --bind "enter:become(gh repo view {} --web)"'
 
-# docker commands
-alias dup="docker compose up --build"
-alias ddo="docker compose down --remove-orphans --volumes"
-alias diu="docker image ls --format json | jq -r '.Repository + \":\" + .Tag' | xargs -P3 -L1 docker pull && docker image prune"
-alias dir="docker image ls --format json | jq -r '.Repository + \":\" + .Tag' | fzf --exit-0 | xargs docker run"
-alias dip="docker image prune -f"
-
-# source python venv
-alias pysrc="source ./.venv/bin/activate"
+# docker
+alias dup='docker compose up --build'
+alias ddo='docker compose down --remove-orphans --volumes'
+alias diu='docker image ls --format json | jq -r ".Repository + \":\" + .Tag" | xargs -P3 -L1 docker pull && docker image prune'
+alias dir='docker image ls --format json | jq -r ".Repository + \":\" + .Tag" | fzf --exit-0 | xargs docker run'
+alias dip='docker image prune -f'

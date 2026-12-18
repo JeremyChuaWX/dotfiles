@@ -11,7 +11,7 @@ cd ~/.dotfiles
 ```
 
 Dotfiles are installed from `stowables/` via `stowables/setup.sh`.
-Missing Zsh plugins are installed automatically by the macOS setup, or independently with:
+Zsh plugins and generated completions are installed by the macOS setup; install or update them independently with:
 
 ```sh
 ~/.config/zsh/install-plugins

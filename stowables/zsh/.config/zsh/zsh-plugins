@@ -1,11 +1,19 @@
-# Keep plugins grouped by when they must be loaded in .zshrc.
-typeset -ga ZSH_PLUGINS_BEFORE_COMPINIT=(
-    "zsh-users/zsh-completions"
-)
+# Plugins, cloned into ./plugins by ./install-plugins. They load after the first prompt is
+# drawn, which is most of why the shell starts fast: zle-line-init in zsh-prompt calls load_plugins.
 
-typeset -ga ZSH_PLUGINS_AFTER_COMPINIT=(
-    "Aloxaf/fzf-tab"
-    "hlissner/zsh-autopair"
-    "zsh-users/zsh-autosuggestions"
-    "zsh-users/zsh-syntax-highlighting"
-)
+zstyle ':fzf-tab:complete:*' fzf-flags ${(Q)${(Z:nC:)FZF_DEFAULT_OPTS}}
+zstyle ':fzf-tab:complete:*' fzf-preview 'less ${(Q)realpath}'
+zstyle ':fzf-tab:complete:*:options' fzf-preview
+zstyle ':fzf-tab:complete:*:argument-1' fzf-preview
+ZSH_AUTOSUGGEST_BUFFER_MAX_SIZE=20 ZSH_AUTOSUGGEST_STRATEGY=(history completion) ZSH_AUTOSUGGEST_HISTORY_IGNORE='(cd *|ls|ll|la)'
+ZSH_AUTOSUGGEST_MANUAL_REBIND=1  # bind widgets once, not before every prompt
+AUTOPAIR_SPC_WIDGET=self-insert AUTOPAIR_BKSPC_WIDGET=backward-delete-char AUTOPAIR_DELWORD_WIDGET=backward-kill-word  # else autopair forks 6 times to look these up
+
+load_plugins() {
+  local plugin
+  load_completion  # from zsh-completion: the plugins need compdef
+  for plugin in fzf-tab/fzf-tab.plugin zsh-autopair/autopair zsh-autosuggestions/zsh-autosuggestions zsh-syntax-highlighting/zsh-syntax-highlighting; do
+    source $ZDOTDIR/plugins/$plugin.zsh
+  done
+  _zsh_autosuggest_start  # its precmd hook has already missed this prompt
+}

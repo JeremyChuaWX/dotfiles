@@ -1,22 +1,17 @@
-bindkey -M menuselect "h" vi-backward-char
-bindkey -M menuselect "k" vi-up-line-or-history
-bindkey -M menuselect "j" vi-down-line-or-history
-bindkey -M menuselect "l" vi-forward-char
+# Key bindings: vi mode, vim-surround, and the fzf pickers from zsh-functions.
 
-bindkey '^?' backward-delete-char
-
-bindkey '^p' history-search-backward
-bindkey '^n' history-search-forward
-
-bindkey -s "\u001B[1;6P" "open_dev_project\n"
-bindkey -s "\u001B[1;6N" "new_dev_project\n"
-bindkey -s "^f" "fuzzy_open\n"
-
-zle -N fuzzy_reverse_search
-bindkey "^r" fuzzy_reverse_search
-
-bindkey "^w" backward-kill-word
-
-autoload -Uz edit-command-line
-zle -N edit-command-line
-bindkey "^e" edit-command-line
+bindkey -v; KEYTIMEOUT=10
+autoload -Uz edit-command-line surround
+zle -N edit-command-line; zle -N fuzzy_reverse_search
+zle -N add-surround surround; zle -N change-surround surround; zle -N delete-surround surround
+bindkey '^?' backward-delete-char '^w' backward-kill-word '^e' edit-command-line '^r' fuzzy_reverse_search \
+        '^p' history-search-backward '^n' history-search-forward
+bindkey -M vicmd cs change-surround ds delete-surround ys add-surround
+bindkey -M visual S add-surround
+bindkey -s '^f' 'fuzzy_open\n' '^[[1;6P' 'open_dev_project\n' '^[[1;6N' 'new_dev_project\n'  # ctrl+shift+p / n, as sent by ghostty and alacritty
+() {  # Delete, Home, End, Up and Down, as /etc/zshrc binds them
+  local key widget
+  for key widget in kdch1 delete-char khome beginning-of-line kend end-of-line kcuu1 up-line-or-search kcud1 down-line-or-search; do
+    [[ -n $terminfo[$key] ]] && bindkey $terminfo[$key] $widget
+  done
+}

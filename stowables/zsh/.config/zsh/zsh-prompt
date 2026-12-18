@@ -1,79 +1,30 @@
-#----------#
-#-autoload-#
-#----------#
+# Prompt: "(branch) ~/dir" over "INS ~> ", collapsing to "~> " once the line is entered
 
-# vcs_info
-autoload -Uz vcs_info
-
-#-----#
-#-git-#
-#-----#
-
-# enable git
-zstyle ":vcs_info:*" enable git
-
-# setup hook that runs before every prompt
-autoload -Uz add-zsh-hook
-add-zsh-hook precmd vcs_info
-
-# format git prompt
-zstyle ':vcs_info:git*' formats "%F{008}(%b)%f "
-
-#--------#
-#-design-#
-#--------#
-
-_prompt() {
-    if (($_prompt_compact)); then
-        echo "%F{008}~>%f "
-        return
-    fi
-    VIM_MODE="${${KEYMAP/vicmd/NRM}/(main|viins)/INS}"
-    echo "
-${vcs_info_msg_0_}%5~
-${VIM_MODE} %F{003}~>%f "
-    return
+setopt promptsubst
+PS1=$'\n${_git}%5~\n${${${KEYMAP:-main}/vicmd/NRM}/(main|viins)/INS} %F{3}~>%f '
+precmd() {  # set _git by reading .git/HEAD: no forks, where vcs_info took 27 ms a prompt
+  local dir=$PWD git head; local -a busy
+  _git=
+  until [[ -z $dir || -e $dir/.git ]] { dir=${dir%/*} }
+  [[ -n $dir ]] || return 0
+  git=$dir/.git
+  [[ -f $git ]] && { git=${"$(<$git)"#gitdir: }; [[ $git = /* ]] || git=$dir/$git }  # worktree or submodule
+  [[ -r $git/HEAD ]] && head=$(<$git/HEAD) || return 0
+  busy=($git/(rebase-merge|rebase-apply|MERGE_HEAD|CHERRY_PICK_HEAD|REVERT_HEAD|BISECT_LOG)(N:t))  # an operation is under way
+  [[ -r $git/rebase-merge/head-name ]] && head=$(<$git/rebase-merge/head-name)  # the branch being rebased
+  [[ $head = (ref: |)refs/heads/* ]] && head=${head#*refs/heads/} || head=$head[1,7]
+  _git="%F{8}(${head//\%/%%}${busy:+|${${(L)busy[1]}%%[-_]*}})%f "
 }
-
-_zle-line-init() {
-    # reset prompt for VIM_MODE to work
-    zle .reset-prompt
-
-    [[ $CONTEXT == start ]] || return 0
-
-    # Start regular line editor
-    (( $+zle_bracketed_paste )) && print -r -n - $zle_bracketed_paste[1]
-    zle .recursive-edit
-    local -i ret=$?
-    (( $+zle_bracketed_paste )) && print -r -n - $zle_bracketed_paste[2]
-
-    # If we received EOT, we exit the shell
-    if [[ $ret == 0 && $KEYS == $'\4' ]]; then
-        _prompt_compact=1
-        zle .reset-prompt
-        exit
-    fi
-
-    # Line edition is over. Shorten the current prompt.
-    _prompt_compact=1
-    zle .reset-prompt
-    unset _prompt_compact
-
-    if (( ret )); then
-        # Ctrl-C
-        zle .send-break
-    else
-        # Enter
-        zle .accept-line
-    fi
-    return ret
+zle-keymap-select() { zle .reset-prompt }
+zle-line-init() {
+  [[ $CONTEXT = start ]] || return 0
+  (( $+functions[load_plugins] )) && { load_plugins; unfunction load_plugins load_completion }  # once, now that the first prompt is on screen
+  # Edit the line in a nested editor so that we get control back when it ends, whichever way it ends.
+  (( $+zle_bracketed_paste )) && print -rn -- $zle_bracketed_paste[1]
+  zle .recursive-edit
+  local -i ret=$?
+  (( $+zle_bracketed_paste )) && print -rn -- $zle_bracketed_paste[2]
+  PS1='%F{8}~>%f ' zle .reset-prompt
+  if (( ret )) { zle .send-break } elif [[ $KEYS = $'\4' ]] { exit } else { zle .accept-line }  # ctrl-c, ctrl-d, enter
 }
-
-_zle-keymap-select() {
-    zle .reset-prompt
-}
-
-setopt PROMPT_SUBST
-zle -N zle-line-init _zle-line-init
-zle -N zle-keymap-select _zle-keymap-select
-PS1='$(_prompt)'
+zle -N zle-keymap-select; zle -N zle-line-init
