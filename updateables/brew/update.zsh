@@ -3,7 +3,7 @@ module brew os=macos needs=brew
 
 brew:update() {
     brew update
-    brew upgrade --formula
+    brew upgrade --formula -y
     brew upgrade --cask --greedy -y
 }
 
