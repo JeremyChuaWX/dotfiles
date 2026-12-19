@@ -77,8 +77,9 @@ No observer is needed to run the tools, and no task list is built for an empty a
 Run these commands from this directory with the Node installation that owns your
 global Pi. [Setup](bin/setup-dev.sh) runs `npm ci` for TypeScript and Node typings,
 links the SDK and TypeBox from `npm root --global`, and checks that each imports.
-No fnm directory is assumed. The lockfile does not pin Pi itself. Rerun setup
-after changing Node installations or running `npm ci` directly.
+If this is fnm's default Node, links follow its `default` alias across `update node`.
+Other installations use the active global prefix directly. The lockfile does not pin
+Pi itself. Rerun setup to switch to a different installation or after `npm ci`.
 
 ```sh
 npm run setup

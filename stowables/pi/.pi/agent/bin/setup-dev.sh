@@ -2,7 +2,12 @@
 set -eu
 
 # Pi provides these packages at runtime. Tests must resolve the same installation.
-sdk="$(npm root --global)/@earendil-works/pi-coding-agent"
+root=$(npm root --global)
+# npm resolves fnm's default alias to a version the updater will uninstall.
+# Keep the alias only when it names this exact installation, not a different `fnm use`.
+default="${FNM_DIR:-${root%/node-versions/*}}/aliases/default/lib/node_modules"
+if [ "$default" -ef "$root" ]; then root=$default; fi
+sdk="$root/@earendil-works/pi-coding-agent"
 if [ ! -f "$sdk/package.json" ]; then
     echo "Install Pi globally with the current npm first (missing $sdk)." >&2
     exit 1

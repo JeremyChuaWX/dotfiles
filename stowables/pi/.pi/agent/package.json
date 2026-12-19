@@ -5,7 +5,7 @@
   "scripts": {
     "setup": "sh bin/setup-dev.sh",
     "typecheck": "tsc --noEmit",
-    "test": "node --test \"extensions/**/*.test.ts\""
+    "test": "node --test \"extensions/**/*.test.ts\" \"bin/*.test.mjs\""
   },
   "devDependencies": {
     "@types/node": "24.12.4",
