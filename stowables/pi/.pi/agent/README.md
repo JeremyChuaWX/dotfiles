@@ -1,7 +1,7 @@
 # Pi harness
 
 `macos/setup.sh` installs global Pi, stows the runtime resources, and installs
-development dependencies in this checkout with `npm ci`.
+development dependencies in this checkout with `npm run setup`.
 `~/.pi/agent/node_modules` is not needed: Pi supplies its core packages to
 extensions at runtime.
 
@@ -74,23 +74,14 @@ No observer is needed to run the tools, and no task list is built for an empty a
 
 ## Dependencies
 
-`package.json` uses `file:` dependencies to link Pi's SDK packages and TypeBox
-directly from the global Pi installation under:
-
-```text
-~/Library/Application Support/fnm/aliases/default/lib/node_modules/@earendil-works/pi-coding-agent
-```
-
-Updating global Pi there updates what the checkout uses—no version bumps or sync
-scripts. Only TypeScript and Node typings are separately installed dev dependencies.
-The lockfile records links and installation-time metadata, not pinned Pi contents.
-
-This intentionally follows fnm's **default** Node installation on macOS, not an
-arbitrary `fnm use` selection. Setup sets the installed Node as the default before
-installing Pi. Global Pi must exist before running `npm ci`; this is a live local
-development setup, not a reproducible SDK snapshot.
+Run these commands from this directory with the Node installation that owns your
+global Pi. [Setup](bin/setup-dev.sh) runs `npm ci` for TypeScript and Node typings,
+links the SDK and TypeBox from `npm root --global`, and checks that each imports.
+No fnm directory is assumed. The lockfile does not pin Pi itself. Rerun setup
+after changing Node installations or running `npm ci` directly.
 
 ```sh
+npm run setup
 npm run typecheck
 npm test
 ```

@@ -26,8 +26,7 @@ else
 fi
 
 echo "installing Node.js with fnm"
-# the directory and PATH entry .zshenv gives every shell, which this script runs too early to have;
-# Pi's development dependencies link through this global npm prefix
+# Match .zshenv before the shell configuration has been stowed.
 export FNM_DIR="$HOME/Library/Application Support/fnm"
 export PATH="$FNM_DIR/aliases/default/bin:$PATH"
 "$DOTFILES_DIR/stowables/scripts/.local/bin/update" node
@@ -51,7 +50,7 @@ PI_AGENT_DIR="$HOME/.pi/agent"
 PI_SETTINGS="$PI_AGENT_DIR/settings.json"
 
 echo "installing Pi extension development dependencies in the dotfiles checkout"
-(cd "$DOTFILES_DIR/stowables/pi/.pi/agent" && npm ci --include=dev --ignore-scripts)
+(cd "$DOTFILES_DIR/stowables/pi/.pi/agent" && npm run setup)
 
 if [ ! -e "$PI_SETTINGS" ]; then
     echo "initializing Pi settings"
