@@ -41,12 +41,17 @@ interface Job {
 
 export default function asyncCompaction(pi: ExtensionAPI) {
     let job: Job | undefined;
+    let turnTokens = 0;
     let unsubscribe: (() => void) | undefined;
     const activity = createActivityProvider(pi.events, "compaction", () => job && !job.finished
         ? [{ id: job.anchor, label: "Preparing summary", startedAt: job.startedAt }] : []);
-    function reset() {
+    function disarm() {
         unsubscribe?.();
         unsubscribe = undefined;
+        turnTokens = 0;
+    }
+    function reset() {
+        disarm();
         if (!job) return;
         const old = job;
         job = undefined;
@@ -60,28 +65,49 @@ export default function asyncCompaction(pi: ExtensionAPI) {
     pi.on("session_before_compact", reset);
     pi.on("session_compact", reset);
 
-    // Pi builds a full boundary preview for turn_end listeners. Don't request it on ordinary turns.
+    function budget(model: NonNullable<ExtensionContext["model"]>) {
+        const options = pi.getSettings().compaction;
+        const override = options?.modelOverrides?.[`${model.provider}/${model.id}`];
+        const reserve = override?.reserveTokens ?? options?.reserveTokens ?? DEFAULT_COMPACTION_SETTINGS.reserveTokens;
+        if (options?.enabled === false || model.contextWindow - reserve <= model.contextWindow * ADOPT) return;
+        const keep = override?.keepRecentTokens ?? options?.keepRecentTokens ?? DEFAULT_COMPACTION_SETTINGS.keepRecentTokens;
+        return { reserve, keep };
+    }
+
+    // Assistant usage excludes the results that Pi will append before its next threshold check.
+    // Only request a full boundary preview on a possible preparation or adoption turn.
     pi.on("message_end", ({ message }, ctx) => {
-        if (message.role !== "assistant" || !ctx.model) return;
-        if (calculateContextTokens(message.usage) < ctx.model.contextWindow * PREPARE ||
-            (message.stopReason !== "stop" && message.stopReason !== "toolUse")) return reset();
-        if (!unsubscribe && pi.getSettings().compaction?.enabled !== false) unsubscribe = pi.on("turn_end", boundary);
+        if (message.role === "assistant") {
+            if (message.stopReason !== "stop" && message.stopReason !== "toolUse") return reset();
+            disarm();
+            turnTokens = calculateContextTokens(message.usage);
+        } else if (message.role === "toolResult" && turnTokens && !unsubscribe) {
+            turnTokens += estimateTokens(message);
+        } else return;
+
+        const { model } = ctx;
+        if (!model?.contextWindow || turnTokens < model.contextWindow * PREPARE) return;
+        const adopting = turnTokens >= model.contextWindow * ADOPT;
+        if (adopting ? !job?.draft : job) return;
+        if (!budget(model)) return reset();
+        unsubscribe = pi.on("turn_end", boundary);
     });
 
     function boundary(event: TurnEndEvent, ctx: ExtensionContext) {
+        disarm();
         const { message, context } = event;
         const { model } = ctx;
         if (!model || message.role !== "assistant" || event.outcome !== "completed" ||
             message.model !== model.id || message.provider !== model.provider ||
             event.entries.some(e => e.type === "compaction" || e.type === "context_edit")) return reset();
-        const tokens = calculateContextTokens(message.usage);
+        // Recheck the finalized batch: subsequent tools or extensions can change its size.
+        const usage = calculateContextTokens(message.usage);
+        const tokens = event.toolResults.reduce((sum, result) => sum + estimateTokens(result), usage);
         const window = model.contextWindow;
-        if (!window || tokens < window * PREPARE || tokens >= window) return reset();
-        const options = pi.getSettings().compaction;
-        const override = options?.modelOverrides?.[`${model.provider}/${model.id}`];
-        const keep = override?.keepRecentTokens ?? options?.keepRecentTokens ?? DEFAULT_COMPACTION_SETTINGS.keepRecentTokens;
-        const reserve = override?.reserveTokens ?? options?.reserveTokens ?? DEFAULT_COMPACTION_SETTINGS.reserveTokens;
-        if (options?.enabled === false || window - reserve <= window * ADOPT) return reset();
+        if (!window || !usage || usage >= window || tokens < window * PREPARE) return reset();
+        const settings = budget(model);
+        if (!settings) return reset();
+        const { reserve, keep } = settings;
 
         const sessionId = ctx.sessionManager.getSessionId();
         const key = JSON.stringify([model.provider, model.id, window, reserve, keep, pi.getThinkingLevel()]);

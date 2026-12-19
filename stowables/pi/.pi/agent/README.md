@@ -53,12 +53,14 @@ between 65% and 80% context starts one speculative summary on the selected model
 can cost an extra model request even if you leave the session. Pi records the reported
 usage separately (`async_compaction`). The request has a three-minute timeout.
 
-At 80% or later, a turn boundary can adopt a ready checkpoint. It keeps the recent
-history plus everything appended since preparation. Tree, model, context or settings
-changes can invalidate the result. Nothing waits for it: if missing or invalid, Pi's
-normal compaction remains in charge. `/compact` always uses Pi's normal path. Disable
-this extension to keep only native compaction; disabling automatic compaction also
-prevents speculation.
+At 80% or later, a turn boundary can adopt a ready checkpoint. The estimate includes
+all tool results from that turn, so a large batch can trigger adoption before Pi's
+native threshold check. Only candidate turns request a full boundary preview.
+The checkpoint keeps recent history plus everything appended since preparation.
+Tree, model, context or settings changes can invalidate it. Nothing waits for it:
+if missing or invalid, Pi's normal compaction remains in charge. `/compact` always
+uses Pi's normal path. Disable this extension to keep only native compaction;
+disabling automatic compaction also prevents speculation.
 
 ## Optional observers
 
