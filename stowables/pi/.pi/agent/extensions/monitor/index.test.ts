@@ -43,15 +43,17 @@ async function setup(t: TestContext) {
     return { run, list, next, lifecycle, messages, options, ctx, tools, sourceInfo };
 }
 
-it("pushes a script's exit-code decision, batches stdout and keeps stderr out of context", async t => {
+it("pushes one event per line, including the final fragment, without stderr", async t => {
     const m = await setup(t);
-    const push = m.next();
-    const { details } = await m.run({ command: `echo diagnostic >&2; (exit 7); rc=$?; if [ $rc -ne 0 ]; then echo "status=$rc"; fi; printf 'second\\nlast'` });
-    const event = await push;
-    assert.ok(event.includes(details.id));
-    assert.ok(event.endsWith("status=7\nsecond\nlast"));
-    assert.doesNotMatch(event, /diagnostic/);
-    assert.deepEqual(m.options, [{ deliverAs: "steer", triggerTurn: true }]);
+    const warning = m.next("warning");
+    const { details } = await m.run({ command: `echo diagnostic >&2; (exit 7); rc=$?; if [ $rc -ne 0 ]; then echo "status=$rc"; fi; printf 'second\\r\\n\\nsecond\\nlast'; exit 7` });
+    assert.match(await warning, /diagnostic/);
+    assert.deepEqual(m.messages.map(text => text.split("\n").at(-1)), ["status=7", "second", "second", "last"]);
+    for (const message of m.messages) {
+        assert.ok(message.includes(details.id));
+        assert.doesNotMatch(message, /diagnostic/);
+    }
+    for (const options of m.options) assert.deepEqual(options, { deliverAs: "steer", triggerTurn: true });
     assert.equal(await m.list(), "No active monitors.");
 });
 
@@ -68,25 +70,40 @@ it("pushes complete lines before exit; stop kills the group and discards partial
     await m.run({ action: "stop", id: details.id });
     assert.equal(await m.list(), "No active monitors.");
     assert.equal(m.messages.length, 1);
-    for (const pid of [shell, descendant]) assert.throws(() => process.kill(Number(pid), 0), { code: "ESRCH" });
+    // The shell's close event can precede the OS reaping its orphaned child.
+    await t.waitFor(() => {
+        for (const pid of [shell, descendant]) assert.throws(() => process.kill(Number(pid), 0), { code: "ESRCH" });
+        return true;
+    });
 });
 
 it("bounds incomplete output, deadlines and active jobs without manufacturing events", async t => {
     const m = await setup(t);
     let warning = m.next("warning");
-    await m.run({ command: `printf '%05000d' 1; sleep 60` });
+    await m.run({ command: `printf 'valid\\n%05000d' 1; sleep 60` });
     assert.match(await warning, /output limit/);
+    assert.equal(m.messages.length, 1);
+    assert.match(m.messages.pop()!, /valid$/);
     warning = m.next("warning");
     await m.run({ command: "sleep 60", timeout: 1 });
     assert.match(await warning, /timed out/);
     await m.lifecycle("session_tree");
-    for (let i = 0; i < 4; i++) await m.run({ command: "echo stale; sleep 60" });
+    for (let i = 0; i < 4; i++) await m.run({ command: "printf stale; sleep 60" });
     await assert.rejects(m.run({ command: "echo refused" }), /Already running/);
     await m.lifecycle("session_shutdown");
     await assert.rejects(m.list(), /unavailable/);
     await m.lifecycle("session_start");
     assert.equal(await m.list(), "No active monitors.");
     assert.deepEqual(m.messages, []);
+});
+
+it("stops a noisy command at 20 individual events without scheduling a batch", async t => {
+    const m = await setup(t);
+    const warning = m.next("warning");
+    await m.run({ command: `printf '%s\\n' {1..100}; sleep 60` });
+    assert.match(await warning, /event limit/);
+    assert.equal(m.messages.length, 20);
+    assert.match(m.messages.at(-1)!, /\n20$/);
 });
 
 it("rejects unavailable or replaced Bash, cancellation, bad parameters and spawn failures", async t => {
