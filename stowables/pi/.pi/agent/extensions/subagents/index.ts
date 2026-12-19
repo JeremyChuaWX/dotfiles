@@ -30,7 +30,11 @@ async function blocking(manager: Manager, config: JobConfig, signal?: AbortSigna
 export default function subagents(pi: ExtensionAPI, deps = { createRunner }) {
     let current: { manager: Manager; dir: string } | undefined;
     // Created in the factory so the observe listener exists before any session_start.
-    const activity = createActivityProvider(pi.events, "subagents");
+    const activity = createActivityProvider(pi.events, "subagents", () =>
+        (current?.manager.list() ?? []).map(job => ({
+            id: job.id, startedAt: job.startedAt ?? job.createdAt,
+            label: `${job.id}${job.state === "queued" ? " (queued)" : ""}`,
+        })));
     function active() {
         if (!current) throw new Error("Subagents are not ready: no session has started.");
         return current;

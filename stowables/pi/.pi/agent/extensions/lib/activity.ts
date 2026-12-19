@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { EventBus } from "@earendil-works/pi-coding-agent";
 
 /**
@@ -7,11 +8,19 @@ import type { EventBus } from "@earendil-works/pi-coding-agent";
  */
 export const ACTIVITY_OBSERVE_CHANNEL = "pi.activity.observe";
 
+export interface ActivityTask {
+    id: string;
+    label: string;
+    startedAt: number;
+}
+
 /** One provider's aggregate state: `active` while it has outstanding finite work. */
 export interface ActivityUpdate {
     source: string;
     sessionId: string;
     active: boolean;
+    /** Complete replacement, independent of busy state. Omission means no tasks. */
+    tasks?: ActivityTask[];
 }
 
 /**
@@ -47,7 +56,7 @@ function parseRequest(value: unknown): ActivityObserveRequest | undefined {
  * the extension factory so the observe listener exists before any `session_start`.
  * Observers own their interpretation; the provider never knows who is listening.
  */
-export function createActivityProvider(bus: EventBus, source: string): ActivityProvider {
+export function createActivityProvider(bus: EventBus, source: string, snapshot?: () => ActivityTask[]): ActivityProvider {
     const observers = new Set<ActivityObserveRequest>();
     let current: ActivityUpdate | undefined;
     let disposed = false;
@@ -55,17 +64,25 @@ export function createActivityProvider(bus: EventBus, source: string): ActivityP
     const notify = (observer: ActivityObserveRequest): void => {
         if (!current) return;
         // An observer's failure must never break the provider's job lifecycle.
-        try { observer.onActivity({ ...current }); } catch { /* Ignored. */ }
+        try { observer.onActivity(structuredClone(current)); } catch { /* Ignored. */ }
     };
 
     const unsubscribe = bus.on(ACTIVITY_OBSERVE_CHANNEL, (value: unknown) => {
         const request = parseRequest(value);
         if (disposed || !request || request.signal.aborted) return;
+        if (observers.size === 0 && current) current = read(current.sessionId, current.active);
         observers.add(request);
-        request.signal.addEventListener("abort", () => observers.delete(request), { once: true });
+        request.signal.addEventListener("abort", () => {
+            observers.delete(request);
+            if (!observers.size && current) delete current.tasks;
+        }, { once: true });
         notify(request);
     });
 
+    function read(sessionId: string, active: boolean): ActivityUpdate {
+        const tasks = snapshot?.();
+        return tasks?.length ? { sessionId, source, active, tasks } : { sessionId, source, active };
+    }
     const publish = (next: ActivityUpdate): void => {
         current = next;
         observers.forEach(notify);
@@ -77,8 +94,13 @@ export function createActivityProvider(bus: EventBus, source: string): ActivityP
             publish({ source, sessionId, active: false });
         },
         set(sessionId, active) {
-            if (disposed || current?.sessionId !== sessionId || current.active === active) return;
-            publish({ source, sessionId, active });
+            if (disposed || current?.sessionId !== sessionId) return;
+            if (!observers.size) {
+                current.active = active;
+                return;
+            }
+            const next = read(sessionId, active);
+            if (!isDeepStrictEqual(current, next)) publish(next);
         },
         dispose() {
             if (disposed) return;

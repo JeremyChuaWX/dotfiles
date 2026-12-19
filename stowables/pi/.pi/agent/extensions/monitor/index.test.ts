@@ -4,7 +4,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, type TestContext } from "node:test";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { createEventBus, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ActivityUpdate } from "../lib/activity.ts";
 import monitor from "./index.ts";
 
 type Handler = (...args: any[]) => any;
@@ -17,7 +18,9 @@ async function setup(t: TestContext) {
     const tools = ["bash"];
     const sourceInfo = { source: "builtin" };
     let execute: Handler;
+    const bus = createEventBus();
     monitor({
+        events: bus,
         on(name: string, handler: Handler) { handlers.set(name, handler); },
         registerTool(tool: any) { execute = tool.execute; },
         getActiveTools: () => tools,
@@ -30,7 +33,7 @@ async function setup(t: TestContext) {
             events.emit("push", message.content);
         },
     } as unknown as ExtensionAPI);
-    const ctx = { cwd, ui: { notify: (message: string) => events.emit("warning", message) } };
+    const ctx = { cwd, sessionManager: { getSessionId: () => "test" }, ui: { notify: (message: string) => events.emit("warning", message) } };
     const lifecycle = (name: string) => handlers.get(name)!({}, ctx);
     const run = (params: object, signal?: AbortSignal) => execute("call", params, signal, undefined, ctx);
     const next = (event = "push") => once(events, event, { signal: AbortSignal.timeout(5000) }).then(([text]) => text as string);
@@ -40,8 +43,22 @@ async function setup(t: TestContext) {
         await rm(cwd, { recursive: true, force: true });
     });
     await lifecycle("session_start");
-    return { run, list, next, lifecycle, messages, options, ctx, tools, sourceInfo };
+    return { run, list, next, lifecycle, messages, options, ctx, tools, sourceInfo, bus };
 }
+
+it("exposes passive tasks to late observers without revealing commands", async t => {
+    const m = await setup(t);
+    const { details } = await m.run({ command: "sleep 60", description: "CI" });
+    const updates: ActivityUpdate[] = [];
+    m.bus.emit("pi.activity.observe", {
+        signal: t.signal, onActivity: (state: ActivityUpdate) => updates.push(state),
+    });
+    assert.equal(updates[0].active, false);
+    assert.equal(updates[0].tasks?.[0].label, "CI");
+    assert.doesNotMatch(JSON.stringify(updates), /sleep/);
+    await m.run({ action: "stop", id: details.id });
+    assert.deepEqual(updates[1], { source: "monitors", sessionId: "test", active: false });
+});
 
 it("pushes one event per line, including the final fragment, without stderr", async t => {
     const m = await setup(t);

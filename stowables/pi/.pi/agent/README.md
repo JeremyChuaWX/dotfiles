@@ -45,6 +45,14 @@ It requires the built-in `bash` tool to be active. It's a separate tool: policie
 matching only `bash` do **not** intercept it. Apply those policies to `monitor` too
 or disable the extension in restricted sessions.
 
+## Optional observers
+
+`extensions/lib/activity.ts` implements `pi.activity.observe`. Providers replay display-only
+state to observers, then send replacements when `active` or `tasks` change. An absent
+list clears that source's tasks. Project only public labels, IDs and start times; no
+command, prompt or output. A passive monitor reports `active: false` even with tasks.
+No observer is needed to run the tools, and no task list is built for an empty audience.
+
 ## Dependencies
 
 `package.json` uses `file:` dependencies to link Pi's SDK packages and TypeBox

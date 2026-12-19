@@ -221,6 +221,18 @@ describe("activity provider", () => {
         assert.deepEqual(updates, [{ source: "subagents", sessionId: ext.sessionId, active: false }]);
     });
 
+    it("reports task changes even while busy, without publishing prompts", async t => {
+        const ext = await setup(t);
+        const { updates } = ext.observe();
+        await ext.execute("worker");
+        await ext.execute("worker");
+        assert.deepEqual(updates.at(-1)?.tasks?.map(task => task.id), ["worker_1", "worker_2"]);
+        assert.doesNotMatch(JSON.stringify(updates), /inspect it/);
+        for (const job of ext.started) job.resolve(done());
+        await flush();
+        assert.equal(updates.at(-1)?.tasks, undefined);
+    });
+
     it("marks activity true while jobs are queued or running and false once all settle", async (t) => {
         const ext = await setup(t);
         const { updates } = ext.observe();

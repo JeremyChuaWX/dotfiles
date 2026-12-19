@@ -42,6 +42,31 @@ describe("activity provider", () => {
         assert.equal(updates.length, 3);
     });
 
+    it("projects task lists lazily, independent of busy state, without sharing mutable data", () => {
+        const bus = createEventBus();
+        let reads = 0;
+        const tasks = [{ id: "1", label: "one", startedAt: 1 }];
+        const provider = createActivityProvider(bus, "tasks", () => { reads++; return tasks.slice(); });
+        provider.start("s");
+        provider.set("s", false);
+        assert.equal(reads, 0);
+        const first = observe(bus);
+        assert.deepEqual(first.updates[0].tasks, tasks);
+        first.updates[0].tasks!.pop();
+        const second = observe(bus);
+        assert.deepEqual(second.updates[0].tasks, tasks);
+        provider.set("s", false);
+        assert.equal(second.updates.length, 1);
+        tasks.push({ id: "2", label: "two", startedAt: 2 });
+        provider.set("s", false);
+        assert.deepEqual(second.updates[1].tasks, tasks);
+        first.controller.abort();
+        second.controller.abort();
+        const before = reads;
+        provider.set("s", true);
+        assert.equal(reads, before);
+    });
+
     it("ignores malformed registrations and already-aborted signals", () => {
         const bus = createEventBus();
         const provider = createActivityProvider(bus, "jobs");
