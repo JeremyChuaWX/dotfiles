@@ -3,10 +3,11 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it, type TestContext } from "node:test";
-import { initTheme, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { createEventBus, initTheme, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import subagents from "./index.ts";
 import { ACTIVITY_OBSERVE_CHANNEL, type ActivityUpdate } from "../lib/activity.ts";
-import { SUBAGENT_JOBS_CHANNEL, type JobConfig, type RunResult, type Runner, type SubagentJobsEvent } from "./protocol.ts";
+import { Manager } from "./manager.ts";
+import type { JobConfig, RunResult, Runner } from "./protocol.ts";
 
 type Handler = (...args: any[]) => any;
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -19,8 +20,7 @@ async function setup(t: TestContext, customRun?: Runner, { startSession = true }
     const tools = new Map<string, { execute: Handler; renderResult?: Handler }>();
     const renderers = new Map<string, Handler>();
     const sent: Array<{ message: any; options: any }> = [];
-    const busEvents: Array<{ channel: string; data: unknown }> = [];
-    const busHandlers = new Map<string, Handler[]>();
+    const events = createEventBus();
     const started: Array<{ config: JobConfig; signal: AbortSignal; resolve: (r: RunResult) => void; reject: (e: Error) => void }> = [];
     const run: Runner = customRun ?? ((config, signal) => new Promise((resolve, reject) => {
         started.push({ config, signal, resolve, reject });
@@ -32,18 +32,7 @@ async function setup(t: TestContext, customRun?: Runner, { startSession = true }
         registerTool(tool: any) { tools.set(tool.name, tool); },
         registerMessageRenderer(type: string, renderer: Handler) { renderers.set(type, renderer); },
         sendMessage(message: any, options: any) { sent.push({ message, options }); },
-        events: {
-            on(channel: string, handler: Handler) {
-                const list = busHandlers.get(channel) ?? [];
-                list.push(handler);
-                busHandlers.set(channel, list);
-                return () => {};
-            },
-            emit(channel: string, data: unknown) {
-                for (const handler of busHandlers.get(channel) ?? []) handler(data);
-                busEvents.push({ channel, data });
-            },
-        },
+        events,
     } as unknown as ExtensionAPI;
     const sessionId = `subagent-extension-test-${process.pid}-${Math.random()}`;
     const resultDir = path.join(os.tmpdir(), "pi-subagents", sessionId);
@@ -66,7 +55,7 @@ async function setup(t: TestContext, customRun?: Runner, { startSession = true }
         pi.events.emit(ACTIVITY_OBSERVE_CHANNEL, { onActivity: (update: ActivityUpdate) => updates.push(update), signal: controller.signal });
         return { updates, controller };
     };
-    return { handlers, tools, renderers, sent, busEvents, busHandlers, started, ctx, sessionId, execute, observe };
+    return { handlers, tools, renderers, sent, events, started, ctx, sessionId, execute, observe };
 }
 
 describe("subagent execution modes", () => {
@@ -79,8 +68,10 @@ describe("subagent execution modes", () => {
         assert.equal(ext.started.length, 1);
         assert.equal(ext.started[0].config.cwd, "/work/src");
         assert.equal(ext.sent.length, 0);
-        const running = ext.busEvents.filter(({ channel }) => channel === SUBAGENT_JOBS_CHANNEL).at(-1)?.data as SubagentJobsEvent;
-        assert.equal(running.jobs[0].state, "running");
+        const snapshots = t.mock.method(Manager.prototype, "list");
+        const { updates } = ext.observe();
+        assert.equal(updates[0].tasks?.[0]?.id, "explorer_1");
+        assert.equal(snapshots.mock.callCount(), 0, "late observers reuse the last snapshot");
         const listed = await ext.tools.get("subagent_list")!.execute("list", {});
         assert.match(listed.content[0].text, /explorer_1.*running/);
 
@@ -92,8 +83,8 @@ describe("subagent execution modes", () => {
         assert.equal(result.details.status, "completed");
         assert.equal(fs.readFileSync(result.details.location, "utf8"), text);
         assert.equal(ext.sent.length, 0);
-        const idle = ext.busEvents.at(-1)?.data as SubagentJobsEvent;
-        assert.deepEqual(idle.jobs, []);
+        assert.equal(updates.at(-1)?.active, false);
+        assert.equal(snapshots.mock.callCount(), 2, "explicit list and completion only");
     });
 
     it("uses Pi's built-in tool renderer and registers custom rendering only for background messages", async (t) => {
@@ -265,10 +256,10 @@ describe("activity provider", () => {
 
     it("isolates provider state from a throwing observer", async (t) => {
         const ext = await setup(t);
-        ext.busHandlers.get(ACTIVITY_OBSERVE_CHANNEL)!.forEach((handler) => handler({
+        ext.events.emit(ACTIVITY_OBSERVE_CHANNEL, {
             onActivity: () => { throw new Error("observer bug"); },
             signal: new AbortController().signal,
-        }));
+        });
         const { updates } = ext.observe();
         await ext.execute("worker");
         assert.equal(updates.at(-1)?.active, true);

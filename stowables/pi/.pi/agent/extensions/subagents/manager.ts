@@ -62,6 +62,7 @@ export class Manager {
 
     async shutdown() {
         this.closed = true;
+        if (!this.entries.size) return;
         const done = this.cancel([...this.entries.keys()]);
         const grace = Promise.withResolvers<void>();
         const timer = setTimeout(grace.resolve, 5000);
@@ -104,14 +105,16 @@ export class Manager {
             if (usage) { job.usage = usage; this.notify(); }
         };
         activity();
+        const clearTimers = () => { clearTimeout(hard); clearTimeout(idle); };
+        controller.signal.addEventListener("abort", clearTimers, { once: true });
         try {
             job.result = await this.options.run(config, controller.signal, activity);
             if (!controller.signal.aborted) job.error = job.result.error;
         } catch (error) {
             if (!controller.signal.aborted) job.error = String(error instanceof Error ? error.message : error) || "Child failed.";
         } finally {
-            clearTimeout(hard);
-            clearTimeout(idle);
+            controller.signal.removeEventListener("abort", clearTimers);
+            clearTimers();
         }
         try { this.finish(entry); }
         finally { this.pump(); }

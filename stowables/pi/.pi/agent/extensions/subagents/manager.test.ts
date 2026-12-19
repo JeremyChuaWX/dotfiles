@@ -276,6 +276,18 @@ describe("Manager", () => {
         assert.equal(runner.started[0].signal.aborted, false);
     });
 
+    it("releases both deadlines on abort even when the runner ignores cancellation", async t => {
+        t.mock.timers.enable({ apis: ["setTimeout"] });
+        const clear = t.mock.method(globalThis, "clearTimeout");
+        const { manager, runner } = setup();
+        const job = manager.spawn(config());
+        const before = clear.mock.callCount();
+        const cancelled = manager.cancel([job.id]);
+        assert.equal(clear.mock.callCount() - before, 2);
+        runner.started[0].resolve(ok("late"));
+        await cancelled;
+    });
+
     it("shutdown gives up waiting on a child that never settles", async (t) => {
         t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
         const { manager, runner } = setup();

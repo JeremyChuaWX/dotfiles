@@ -12,8 +12,9 @@ To add an agent, copy a profile, change its `name` and settings, edit the prompt
 
 Both modes share one FIFO queue (4 active by default, `PI_SUBAGENT_MAX_ACTIVE` from 1 to 64,
 16 queued). Each in-memory child has a 10-minute inactivity timeout and a 60-minute hard limit.
-A stopping child holds its slot until it exits. The widget shows active jobs; Pi records each
-child assistant message's usage in the parent session via `pi.appendUsage()`.
+A stopping child holds its slot until it exits. The TUI widget and its elapsed-time clock
+exist only while jobs are queued or running. Pi records each child assistant message's
+usage in the parent session via `pi.appendUsage()`.
 
 Only a normal stop with nonempty final text is a success. Errors and token limits never fall
 back to an earlier progress message. Any text on a failed final reply is marked partial.
@@ -50,8 +51,9 @@ This uses ordinary Pi tools and extension messages, with no native async provide
 
 ## Activity
 
-The extension exposes its background-work state through the neutral activity
-provider in `../lib/activity.ts`. It knows nothing about who listens: observers
+The widget and optional activity provider use the same job snapshot. Only IDs, labels
+and start times go to activity observers, never the job's prompt or directory.
+The provider in `../lib/activity.ts` knows nothing about who listens: observers
 register themselves, so integrations (e.g. a remote-control bridge) keep their own
 code in their own packages.
 

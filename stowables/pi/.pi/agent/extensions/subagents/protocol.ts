@@ -1,8 +1,5 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 
-export const SUBAGENT_JOBS_CHANNEL = "pi.subagents.jobs";
-export type SubagentJobsEvent = { sessionId: string; jobs: Job[] };
-
 type Task = { profile: string; task: string; cwd: string };
 export type JobConfig = Task & {
     tools: readonly string[];

@@ -6,10 +6,10 @@ import { Type } from "typebox";
 import { createActivityProvider } from "../lib/activity.ts";
 import { Manager, seconds } from "./manager.ts";
 import { profiles } from "./profiles.ts";
-import { SUBAGENT_JOBS_CHANNEL, type JobConfig, type JobResult } from "./protocol.ts";
+import type { Job, JobConfig, JobResult } from "./protocol.ts";
 import { prepareResultMessage, renderResultMessage } from "./result-message.ts";
 import { createRunner } from "./subagent.ts";
-import { registerSubagentUI } from "./ui.ts";
+import { createJobWidget } from "./ui.ts";
 
 const maxActive = Math.min(64, Math.max(1, Math.floor(Number(process.env.PI_SUBAGENT_MAX_ACTIVE) || 4)));
 const content = (text: string) => [{ type: "text" as const, text }];
@@ -28,10 +28,10 @@ async function blocking(manager: Manager, config: JobConfig, signal?: AbortSigna
 }
 
 export default function subagents(pi: ExtensionAPI, deps = { createRunner }) {
-    let current: { manager: Manager; dir: string } | undefined;
+    let current: { manager: Manager; dir: string; jobs: Job[]; widget: ReturnType<typeof createJobWidget> } | undefined;
     // Created in the factory so the observe listener exists before any session_start.
     const activity = createActivityProvider(pi.events, "subagents", () =>
-        (current?.manager.list() ?? []).map(job => ({
+        (current?.jobs ?? []).map(job => ({
             id: job.id, startedAt: job.startedAt ?? job.createdAt,
             label: `${job.id}${job.state === "queued" ? " (queued)" : ""}`,
         })));
@@ -42,13 +42,13 @@ export default function subagents(pi: ExtensionAPI, deps = { createRunner }) {
     const shutdown = () => {
         const previous = current;
         current = undefined;
+        try { previous?.widget?.([]); } catch { /* A closed TUI must not prevent cancellation. */ }
         return previous?.manager.shutdown();
     };
     const start = async (_event: unknown, ctx: ExtensionContext) => {
         await shutdown();
         const sessionId = ctx.sessionManager.getSessionId();
         const dir = join(tmpdir(), "pi-subagents", sessionId, randomUUID());
-        registerSubagentUI(pi, ctx);
         const manager = new Manager({
             maxActive, maxQueued: 16,
             run: deps.createRunner(ctx, ({ provider, model, usage }) => {
@@ -60,13 +60,13 @@ export default function subagents(pi: ExtensionAPI, deps = { createRunner }) {
             },
             onChange(jobs) {
                 if (current?.manager !== manager) return; // Ignore the replaced manager's snapshots.
-                pi.events.emit(SUBAGENT_JOBS_CHANNEL, { sessionId, jobs });
+                current.jobs = jobs;
                 activity.set(sessionId, jobs.length > 0);
+                current.widget?.(jobs);
             },
         });
-        current = { manager, dir };
+        current = { manager, dir, jobs: [], widget: createJobWidget(ctx) };
         activity.start(sessionId);
-        pi.events.emit(SUBAGENT_JOBS_CHANNEL, { sessionId, jobs: [] });
     };
     pi.on("session_start", start);
     pi.on("session_tree", start);
