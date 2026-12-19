@@ -13,12 +13,17 @@ it("registers only a single-line footer", async () => {
         on(event: string, handler: Handler) { handlers.set(event, handler); },
         getThinkingLevel: () => "high",
     } as unknown as ExtensionAPI);
-    await handlers.get("session_start")!({}, {
-        sessionManager: { getCwd: () => "/work" },
-        getContextUsage: () => ({ tokens: 1500 }),
+    let reads = 0;
+    let leaf: string | null = null;
+    const ctx = {
+        mode: "tui",
+        sessionManager: { getCwd: () => "/work", getLeafId: () => leaf },
+        getContextUsage: () => ({ tokens: 1500 * ++reads }),
         model: { id: "test-model", reasoning: true },
         ui: { setFooter(value: Handler) { factory = value; } },
-    });
+    };
+    await handlers.get("session_start")!({}, { mode: "rpc", ui: { setFooter: () => assert.fail("no headless footer") } });
+    await handlers.get("session_start")!({}, ctx);
     assert.ok(factory);
     let disposed = false;
     const footer = factory(
@@ -29,6 +34,12 @@ it("registers only a single-line footer", async () => {
     try {
         assert.deepEqual(footer.render(120), ["/work | main | 1.5k | test-model high"]);
         assert.ok(footer.render(30).every((line: string) => visibleWidth(line) <= 30));
+        assert.equal(reads, 1);
+        leaf = "next";
+        assert.deepEqual(footer.render(120), ["/work | main | 3.0k | test-model high"]);
+        ctx.model = { id: "other", reasoning: false };
+        assert.deepEqual(footer.render(120), ["/work | main | 4.5k | other"]);
+        assert.equal(reads, 3);
     } finally {
         footer.dispose();
     }

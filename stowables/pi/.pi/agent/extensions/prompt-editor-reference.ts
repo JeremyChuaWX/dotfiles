@@ -14,7 +14,10 @@ export default function promptEditorReference(pi: ExtensionAPI) {
         if (dir) writeFileSync(join(dir, "last.md"), value, { mode: 0o600 });
     };
     function restore(_event: unknown, ctx: ExtensionContext) {
-        for (const entry of ctx.sessionManager.getBranch().toReversed()) {
+        if (!dir) return;
+        const branch = ctx.sessionManager.getBranch();
+        for (let i = branch.length - 1; i >= 0; i--) {
+            const entry = branch[i];
             if (entry.type !== "message" || entry.message.role !== "assistant") continue;
             const reply = text(entry.message);
             if (reply) return write(reply);
@@ -22,6 +25,7 @@ export default function promptEditorReference(pi: ExtensionAPI) {
         write("");
     }
     pi.on("session_start", (event, ctx) => {
+        if (ctx.mode !== "tui") return;
         previous = process.env[key];
         dir = mkdtempSync(join(tmpdir(), "pi-prompt-"));
         process.env[key] = join(dir, "last.md");
@@ -29,7 +33,7 @@ export default function promptEditorReference(pi: ExtensionAPI) {
     });
     pi.on("session_tree", restore);
     pi.on("message_end", ({ message }) => {
-        const reply = message.role === "assistant" && text(message);
+        const reply = dir && message.role === "assistant" && text(message);
         if (reply) write(reply);
     });
     pi.on("session_shutdown", () => {

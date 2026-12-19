@@ -21,7 +21,13 @@ it("keeps the editor reference in sync with the current branch and restores the 
         else process.env[key] = previous;
     });
     const reply = (text: string) => ({ type: "message", message: { role: "assistant", content: [{ type: "text", text }] } });
-    const ctx = { sessionManager: { getBranch: () => [reply("old"), reply("branch"), reply("")] } };
+    const rpc = { mode: "rpc", sessionManager: { getBranch: () => assert.fail("no headless branch reads") } };
+    handlers.get("session_start")!({}, rpc);
+    handlers.get("session_tree")!({}, rpc);
+    handlers.get("message_end")!(reply("headless"));
+    assert.equal(process.env[key], "previous");
+    handlers.get("session_shutdown")!();
+    const ctx = { mode: "tui", sessionManager: { getBranch: () => [reply("old"), reply("branch"), reply("")] } };
     handlers.get("session_start")!({}, ctx);
     const path = process.env[key]!;
     assert.equal(readFileSync(path, "utf8"), "branch");
