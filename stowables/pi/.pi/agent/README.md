@@ -7,6 +7,7 @@ extensions at runtime.
 
 ## Extensions
 
+- `extensions/async-compaction/` — prepare a checkpoint while work continues.
 - `extensions/monitor/` — background scripts that push stdout events into Pi.
 - `extensions/subagents/` — blocking read-only explorer, background worker, list and cancel.
 - `extensions/web/` — standalone Codex search with bounded results and private output files.
@@ -44,6 +45,20 @@ Monitor runs `/bin/bash` locally in Pi's working directory with Pi's OS privileg
 It requires the built-in `bash` tool to be active. It's a separate tool: policies
 matching only `bash` do **not** intercept it. Apply those policies to `monitor` too
 or disable the extension in restricted sessions.
+
+## Background compaction
+
+With Pi's automatic compaction enabled and enough headroom, the first completed turn
+between 65% and 80% context starts one speculative summary on the selected model. This
+can cost an extra model request even if you leave the session. Pi records the reported
+usage separately (`async_compaction`). The request has a three-minute timeout.
+
+At 80% or later, a turn boundary can adopt a ready checkpoint. It keeps the recent
+history plus everything appended since preparation. Tree, model, context or settings
+changes can invalidate the result. Nothing waits for it: if missing or invalid, Pi's
+normal compaction remains in charge. `/compact` always uses Pi's normal path. Disable
+this extension to keep only native compaction; disabling automatic compaction also
+prevents speculation.
 
 ## Optional observers
 
