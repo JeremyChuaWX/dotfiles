@@ -1,13 +1,36 @@
 import {
-    calculateContextTokens, DEFAULT_COMPACTION_SETTINGS, estimateTokens, generateSummaryWithUsage,
-    type CompactionEntryDraft, type ExtensionAPI, type ExtensionContext, type TurnEndEvent,
+    calculateContextTokens, compact, DEFAULT_COMPACTION_SETTINGS, estimateTokens,
+    type CompactionEntryDraft, type ExtensionAPI, type ExtensionContext, type FileOperations, type TurnEndEvent,
 } from "@earendil-works/pi-coding-agent";
 import { createActivityProvider } from "../lib/activity.ts";
 
 const PREPARE = 0.65;
 const ADOPT = 0.80;
 
-// Use projected messages, not raw session entries: omitted or replaced content must stay that way.
+// Pi's public compact() formats and deduplicates these sets. Collect from projected
+// messages only, including nested tool calls and the preceding checkpoint's file lists.
+function files(history: Parameters<typeof compact>[0]["messagesToSummarize"], details: unknown) {
+    const ops: FileOperations = { read: new Set(), written: new Set(), edited: new Set() };
+    const previous = details as { readFiles?: unknown; modifiedFiles?: unknown } | undefined;
+    function restore(paths: unknown, into: Set<string>) {
+        if (Array.isArray(paths)) for (const path of paths) if (typeof path === "string" && path) into.add(path);
+    }
+    restore(previous?.readFiles, ops.read);
+    restore(previous?.modifiedFiles, ops.edited);
+    for (const message of history) {
+        const calls = message.role === "assistant" ? message.content.filter(c => c.type === "toolCall") :
+            message.role === "toolResult" ? message.nestedCalls?.calls : undefined;
+        for (const call of calls ?? []) {
+            const path = call.arguments?.path;
+            if (typeof path !== "string" || !path) continue;
+            if (call.name === "read") ops.read.add(path);
+            if (call.name === "write") ops.written.add(path);
+            if (call.name === "edit") ops.edited.add(path);
+        }
+    }
+    return ops;
+}
+
 function prefix({ context }: TurnEndEvent, keep: number) {
     const entries = context.contextEntries;
     let recent = 0;
@@ -17,13 +40,14 @@ function prefix({ context }: TurnEndEvent, keep: number) {
         const role = messages[0]?.role;
         // Keep a whole call/result exchange even when one tool result fills the entire budget.
         if (recent < keep || (role !== "user" && role !== "assistant")) continue;
-        const previous = entries[0]?.sourceEntry;
+        const first = entries[0]?.sourceEntry;
+        const previous = first?.type === "compaction" ? first : undefined;
         const history = entries.slice(0, i).flatMap(entry => entry.sourceEntry.type === "compaction" ? [] :
             entry.messages.filter(m => m.role !== "system"));
         if (!history.length) return;
         return {
-            history, firstKeptEntryId: sourceEntry.id,
-            previousSummary: previous?.type === "compaction" ? previous.summary : undefined,
+            messagesToSummarize: history, firstKeptEntryId: sourceEntry.id,
+            previousSummary: previous?.summary, fileOps: files(history, previous?.details),
         };
     }
 }
@@ -135,22 +159,23 @@ export default function asyncCompaction(pi: ExtensionAPI) {
         job = current;
         activity.set(sessionId, true);
         // One request per context cycle, even on failure. Never await it on the agent's path.
-        const { history, previousSummary, firstKeptEntryId } = plan;
         const signal = AbortSignal.any([current.controller.signal, AbortSignal.timeout(180_000)]);
-        void generateSummaryWithUsage(history, model, undefined, undefined, undefined, signal,
-            "Preserve relevant read and modified file paths, including any unfinished turn.", previousSummary,
-            pi.getThinkingLevel(), async (m, context, options) => {
+        void compact({ ...plan, tokensBefore: tokens, turnPrefixMessages: [], isSplitTurn: false,
+            settings: { enabled: true, keepRecentTokens: keep, reserveTokens: reserve } },
+            model, undefined, undefined, "Preserve any unfinished turn.", signal, pi.getThinkingLevel(), async (m, context, options) => {
                 const stream = ctx.modelRegistry.streamSimple(m, context, options);
-                const { stopReason, usage } = await stream.result();
+                const { stopReason, usage, content } = await stream.result();
                 signal.throwIfAborted();
                 if (ctx.sessionManager.getSessionId() !== sessionId) throw new Error("Session changed");
                 // Record even a truncated or unused result, once. No second charge on the draft.
                 pi.appendUsage({ kind: "async_compaction", provider: model.provider, model: model.id, usage });
-                if (stopReason !== "stop") throw new Error("Incomplete summary");
+                // Reject an empty reply before Pi appends the deterministic file lists.
+                if (stopReason !== "stop" || !content.some(c => c.type === "text" && c.text.trim()))
+                    throw new Error("Incomplete summary");
                 return stream;
             })
-            .then(({ text }) => {
-                if (job === current && text.trim()) current.draft = { type: "compaction", summary: text, firstKeptEntryId };
+            .then(({ summary, details, firstKeptEntryId }) => {
+                if (job === current && summary.trim()) current.draft = { type: "compaction", summary, firstKeptEntryId, details };
             })
             .catch(() => { /* Leave native compaction untouched. */ })
             .finally(() => {

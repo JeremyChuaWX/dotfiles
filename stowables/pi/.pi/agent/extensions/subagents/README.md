@@ -12,7 +12,8 @@ To add an agent, copy a profile, change its `name` and settings, edit the prompt
 
 Both modes share one FIFO queue (4 active by default, `PI_SUBAGENT_MAX_ACTIVE` from 1 to 64,
 16 queued). Each in-memory child has a 10-minute inactivity timeout and a 60-minute hard limit.
-A stopping child holds its slot until it exits. The TUI widget and its elapsed-time clock
+Cancellation and timeouts settle the caller immediately. A stopping child holds its slot
+until it actually exits; late results are discarded. The TUI widget and its elapsed-time clock
 exist only while jobs are queued or running. Pi records each child assistant message's
 usage in the parent session via `pi.appendUsage()`.
 

@@ -6,7 +6,7 @@ type Options = {
 };
 type Entry = {
     job: Job; config: JobConfig; controller: AbortController;
-    done: PromiseWithResolvers<Job>; onComplete?: Deliver;
+    running?: Promise<void>; onComplete?: Deliver;
 };
 export const seconds = (ms: number) => `${Math.round(ms / 1000)}s`;
 
@@ -35,7 +35,7 @@ export class Manager {
         const n = (this.counters.get(profile) ?? 0) + 1;
         this.counters.set(profile, n);
         const job: Job = { id: `${profile}_${n}`, profile, task, cwd, state: "queued", createdAt: Date.now() };
-        this.entries.set(job.id, { job, config, controller: new AbortController(), done: Promise.withResolvers<Job>(), onComplete });
+        this.entries.set(job.id, { job, config, controller: new AbortController(), onComplete });
         this.pump();
         return { ...job };
     }
@@ -48,29 +48,27 @@ export class Manager {
         });
         for (const entry of entries) {
             const { job } = entry;
-            if (job.state === "queued") {
-                job.state = "cancelled";
-                this.finish(entry);
-            } else if (job.state === "running") {
-                job.state = "cancelled";
-                entry.controller.abort();
-            }
+            if (job.state !== "queued" && job.state !== "running") continue;
+            if (job.state === "queued") this.entries.delete(job.id);
+            job.state = "cancelled";
+            entry.controller.abort();
+            this.finish(entry);
         }
         this.notify();
-        return Promise.all(entries.map(e => e.done.promise));
+        return Promise.resolve(entries.map(({ job }) => ({ ...job })));
     }
 
     async shutdown() {
         this.closed = true;
         if (!this.entries.size) return;
-        const done = this.cancel([...this.entries.keys()]);
+        void this.cancel([...this.entries.keys()]);
+        const done = Promise.allSettled(Array.from(this.entries.values(), e => e.running));
         const grace = Promise.withResolvers<void>();
         const timer = setTimeout(grace.resolve, 5000);
         timer.unref?.();
         await Promise.race([done, grace.promise]);
         clearTimeout(timer);
-        // Release blocking callers even when a child ignored abort past the grace period.
-        for (const entry of this.entries.values()) this.finish(entry);
+        this.entries.clear();
     }
 
     private pump() {
@@ -78,7 +76,7 @@ export class Manager {
         const queue = [...this.entries.values()].filter(e => e.job.state === "queued");
         const slots = this.options.maxActive - (this.entries.size - queue.length);
         if (!this.closed) {
-            for (const entry of queue.slice(0, slots)) void this.launch(entry);
+            for (const entry of queue.slice(0, slots)) entry.running = this.launch(entry);
         }
         this.notify();
     }
@@ -92,6 +90,7 @@ export class Manager {
             job.state = "timed_out";
             job.error = `Timed out: ${reason}.`;
             controller.abort();
+            this.finish(entry);
             this.notify();
         };
         const hard = setTimeout(() => timeout(`hard limit of ${seconds(config.hardMs)} reached`), config.hardMs);
@@ -108,24 +107,27 @@ export class Manager {
         const clearTimers = () => { clearTimeout(hard); clearTimeout(idle); };
         controller.signal.addEventListener("abort", clearTimers, { once: true });
         try {
-            job.result = await this.options.run(config, controller.signal, activity);
-            if (!controller.signal.aborted) job.error = job.result.error;
+            const result = await this.options.run(config, controller.signal, activity);
+            if (!controller.signal.aborted) {
+                job.result = result;
+                job.error = result.error;
+            }
         } catch (error) {
             if (!controller.signal.aborted) job.error = String(error instanceof Error ? error.message : error) || "Child failed.";
         } finally {
             controller.signal.removeEventListener("abort", clearTimers);
             clearTimers();
         }
-        try { this.finish(entry); }
+        // Cancellation settles callers immediately, but only a real exit frees capacity.
+        if (!this.entries.delete(job.id)) return;
+        try { if (!controller.signal.aborted) this.finish(entry); }
         finally { this.pump(); }
     }
 
-    private finish({ job, done, onComplete }: Entry) {
-        if (!this.entries.delete(job.id)) return; // Already released by shutdown.
+    private finish({ job, onComplete }: Entry) {
         const status = job.state === "cancelled" || job.state === "timed_out" ? job.state : job.error ? "failed" : "completed";
         job.state = status;
         job.endedAt = Date.now();
-        done.resolve({ ...job });
         const deliver = onComplete ?? (!this.closed && status !== "cancelled" ? this.options.deliver : undefined);
         deliver?.({ job: { ...job }, status, runtimeMs: job.endedAt - (job.startedAt ?? job.createdAt),
             text: job.result?.text ?? "", partial: job.result?.partial ?? false, usage: job.result?.usage, error: job.error });

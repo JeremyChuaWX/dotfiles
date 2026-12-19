@@ -9,7 +9,7 @@ import { ACTIVITY_OBSERVE_CHANNEL, type ActivityUpdate } from "../lib/activity.t
 import asyncCompaction from "./index.ts";
 
 // No network, live configuration, files from the user's sessions, or artificial timeouts for ordering.
-async function fixture(t: TestContext, { enabled = true, reserveTokens = 8000, steps = 8 } = {}) {
+async function fixture(t: TestContext, { enabled = true, reserveTokens = 8000, steps = 8, withFiles = false } = {}) {
     const cwd = await mkdtemp(join(tmpdir(), "pi-summary-"));
     t.after(() => rm(cwd, { recursive: true, force: true }));
     const fake = fauxProvider({ models: [{ id: "fixture", contextWindow: 50000, maxTokens: 2000 }] });
@@ -20,7 +20,12 @@ async function fixture(t: TestContext, { enabled = true, reserveTokens = 8000, s
     const updates: ActivityUpdate[] = [];
     const errors: unknown[] = [];
     let signal: AbortSignal | undefined;
-    fake.setResponses(Array.from({ length: 24 }, () => async (context, options) => {
+    if (withFiles) await writeFile(join(cwd, "input.txt"), "sample");
+    fake.setResponses(Array.from({ length: 24 }, (_, i) => async (context, options) => {
+        if (withFiles && i === 0) return fauxAssistantMessage([
+            fauxToolCall("read", { path: "input.txt" }),
+            fauxToolCall("write", { path: "output.txt", content: "hello" }),
+        ], { stopReason: "toolUse" });
         const prompt = JSON.stringify(context.messages.at(-1));
         if (!prompt.includes("<conversation>")) return fauxAssistantMessage("ok");
         summaries.push(prompt);
@@ -165,6 +170,31 @@ it("a second cycle updates the previous summary without resummarizing its discar
     const entries = f.manager.getBranch();
     assert.equal(entries.filter(e => e.type === "usage" && e.kind === "async_compaction").length, 2);
     assert.equal(entries.filter(e => e.type === "compaction" && e.fromHook).length, 2);
+});
+
+it("keeps native file lists through repeated checkpoints even when the model omits paths", { timeout: 10000 }, async t => {
+    const f = await fixture(t, { withFiles: true });
+    f.release.resolve(fauxAssistantMessage("checkpoint"));
+    await f.finished;
+    await f.advance(18);
+    const checkpoints = f.manager.getBranch().filter(e => e.type === "compaction");
+    assert.equal(checkpoints.length, 2);
+    for (const entry of checkpoints) {
+        assert.ok(entry.fromHook);
+        assert.deepEqual(entry.details, { readFiles: ["input.txt"], modifiedFiles: ["output.txt"] });
+        assert.match(entry.summary, /<read-files>\ninput\.txt\n<\/read-files>/);
+        assert.match(entry.summary, /<modified-files>\noutput\.txt\n<\/modified-files>/);
+    }
+});
+
+it("does not adopt file lists alone when the model returns an empty summary", { timeout: 10000 }, async t => {
+    const f = await fixture(t, { withFiles: true });
+    f.release.resolve(fauxAssistantMessage("  "));
+    await f.finished;
+    await f.advance(11);
+    const entry = f.manager.getBranch().find(e => e.type === "compaction");
+    assert.ok(entry && !entry.fromHook);
+    assert.match(entry.summary, /output\.txt/);
 });
 
 it("disabled native compaction disables speculative requests", { timeout: 10000 }, async t => {

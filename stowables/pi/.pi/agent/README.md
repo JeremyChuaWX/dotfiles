@@ -57,6 +57,8 @@ At 80% or later, a turn boundary can adopt a ready checkpoint. The estimate incl
 all tool results from that turn, so a large batch can trigger adoption before Pi's
 native threshold check. Only candidate turns request a full boundary preview.
 The checkpoint keeps recent history plus everything appended since preparation.
+Pi appends read and modified file lists from the summarized tool calls and prior
+checkpoint, even when the model leaves paths out of its summary.
 Tree, model, context or settings changes can invalidate it. Nothing waits for it:
 if missing or invalid, Pi's normal compaction remains in charge. `/compact` always
 uses Pi's normal path. Disable this extension to keep only native compaction;

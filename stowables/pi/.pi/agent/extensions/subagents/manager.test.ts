@@ -121,8 +121,10 @@ describe("Manager", () => {
         const c = manager.spawn(config({ task: "third" }));
         assert.equal(runner.started.length, 1);
         assert.deepEqual(manager.list().map(j => j.id), [b.id, c.id]);
-        runner.started[0].resolve({ ...ok(), error: "Child stopped: aborted" });
         assert.equal((await cancelling)[0].state, "cancelled");
+        assert.equal(runner.started.length, 1);
+        runner.started[0].resolve({ ...ok(), error: "Child stopped: aborted" });
+        await flush();
         assert.deepEqual(delivered, []);
         assert.equal(runner.started[1].config.task, "second");
         runner.started[1].resolve(ok());
@@ -190,10 +192,11 @@ describe("Manager", () => {
             runner.started[0].onActivity();
         }
         assert.equal(runner.started[0].signal.aborted, true);
+        assert.equal(delivered[0].status, "timed_out");
         runner.started[0].resolve(ok("late text"));
         await flush();
-        assert.equal(delivered[0].status, "timed_out");
-        assert.equal(delivered[0].text, "late text");
+        assert.equal(delivered.length, 1);
+        assert.equal(delivered[0].text, "");
         assert.match(delivered[0].error ?? "", /hard limit of 30s/);
     });
 
@@ -255,6 +258,7 @@ describe("Manager", () => {
         let completed!: JobResult;
         manager.spawn(config(), (result) => { completed = result; });
         t.mock.timers.tick(10_000);
+        assert.equal(completed.status, "timed_out", "caller is released before the runner exits");
         runner.started[0].reject(new Error("aborted"));
         await flush();
         assert.equal(completed.status, "timed_out");
