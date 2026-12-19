@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { createActivityProvider } from "../lib/activity.ts";
 import { Manager, seconds } from "./manager.ts";
 import { profiles } from "./profiles.ts";
 import { SUBAGENT_JOBS_CHANNEL, type JobConfig, type JobResult } from "./protocol.ts";
@@ -28,6 +29,12 @@ async function blocking(manager: Manager, config: JobConfig, signal?: AbortSigna
 
 export default function subagents(pi: ExtensionAPI, deps = { createRunner }) {
     let current: { manager: Manager; dir: string } | undefined;
+    // Created in the factory so the observe listener exists before any session_start.
+    const activity = createActivityProvider(pi.events, "subagents", () =>
+        (current?.manager.list() ?? []).map(job => ({
+            id: job.id, startedAt: job.startedAt ?? job.createdAt,
+            label: `${job.id}${job.state === "queued" ? " (queued)" : ""}`,
+        })));
     function active() {
         if (!current) throw new Error("Subagents are not ready: no session has started.");
         return current;
@@ -52,15 +59,21 @@ export default function subagents(pi: ExtensionAPI, deps = { createRunner }) {
                 pi.sendMessage({ customType: "subagent-result", ...message, display: true }, { deliverAs: "steer", triggerTurn: true });
             },
             onChange(jobs) {
-                if (current?.manager === manager) pi.events.emit(SUBAGENT_JOBS_CHANNEL, { sessionId, jobs });
+                if (current?.manager !== manager) return; // Ignore the replaced manager's snapshots.
+                pi.events.emit(SUBAGENT_JOBS_CHANNEL, { sessionId, jobs });
+                activity.set(sessionId, jobs.length > 0);
             },
         });
         current = { manager, dir };
+        activity.start(sessionId);
         pi.events.emit(SUBAGENT_JOBS_CHANNEL, { sessionId, jobs: [] });
     };
     pi.on("session_start", start);
     pi.on("session_tree", start);
-    pi.on("session_shutdown", shutdown);
+    pi.on("session_shutdown", async () => {
+        await shutdown();
+        activity.dispose();
+    });
     pi.registerMessageRenderer("subagent-result", renderResultMessage);
 
     for (const { config, blocking: wait, ...tool } of profiles) {

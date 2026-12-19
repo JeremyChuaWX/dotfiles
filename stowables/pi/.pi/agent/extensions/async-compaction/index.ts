@@ -1,0 +1,135 @@
+import {
+    calculateContextTokens, DEFAULT_COMPACTION_SETTINGS, estimateTokens, generateSummaryWithUsage,
+    type CompactionEntryDraft, type ExtensionAPI, type ExtensionContext, type TurnEndEvent,
+} from "@earendil-works/pi-coding-agent";
+import { createActivityProvider } from "../lib/activity.ts";
+
+const PREPARE = 0.65;
+const ADOPT = 0.80;
+
+// Use projected messages, not raw session entries: omitted or replaced content must stay that way.
+function prefix({ context }: TurnEndEvent, keep: number) {
+    const entries = context.contextEntries;
+    let recent = 0;
+    for (let i = entries.length - 1; i > 0; i--) {
+        const { messages, sourceEntry } = entries[i];
+        for (const message of messages) recent += estimateTokens(message);
+        const role = messages[0]?.role;
+        // Keep a whole call/result exchange even when one tool result fills the entire budget.
+        if (recent < keep || (role !== "user" && role !== "assistant")) continue;
+        const previous = entries[0]?.sourceEntry;
+        const history = entries.slice(0, i).flatMap(entry => entry.sourceEntry.type === "compaction" ? [] :
+            entry.messages.filter(m => m.role !== "system"));
+        if (!history.length) return;
+        return {
+            history, firstKeptEntryId: sourceEntry.id,
+            previousSummary: previous?.type === "compaction" ? previous.summary : undefined,
+        };
+    }
+}
+
+interface Job {
+    controller: AbortController;
+    sessionId: string;
+    startedAt: number;
+    key: string;
+    anchor: string;
+    checkpoint?: string;
+    draft?: CompactionEntryDraft;
+    finished: boolean;
+}
+
+export default function asyncCompaction(pi: ExtensionAPI) {
+    let job: Job | undefined;
+    let unsubscribe: (() => void) | undefined;
+    const activity = createActivityProvider(pi.events, "compaction", () => job && !job.finished
+        ? [{ id: job.anchor, label: "Preparing summary", startedAt: job.startedAt }] : []);
+    function reset() {
+        unsubscribe?.();
+        unsubscribe = undefined;
+        if (!job) return;
+        const old = job;
+        job = undefined;
+        old.controller.abort();
+        activity.set(old.sessionId, false);
+    }
+    pi.on("session_start", (_, ctx) => { reset(); activity.start(ctx.sessionManager.getSessionId()); });
+    pi.on("session_shutdown", () => { reset(); activity.dispose(); });
+    pi.on("session_tree", reset);
+    pi.on("model_select", reset);
+    pi.on("session_before_compact", reset);
+    pi.on("session_compact", reset);
+
+    // Pi builds a full boundary preview for turn_end listeners. Don't request it on ordinary turns.
+    pi.on("message_end", ({ message }, ctx) => {
+        if (message.role !== "assistant" || !ctx.model) return;
+        if (calculateContextTokens(message.usage) < ctx.model.contextWindow * PREPARE ||
+            (message.stopReason !== "stop" && message.stopReason !== "toolUse")) return reset();
+        if (!unsubscribe && pi.getSettings().compaction?.enabled !== false) unsubscribe = pi.on("turn_end", boundary);
+    });
+
+    function boundary(event: TurnEndEvent, ctx: ExtensionContext) {
+        const { message, context } = event;
+        const { model } = ctx;
+        if (!model || message.role !== "assistant" || event.outcome !== "completed" ||
+            message.model !== model.id || message.provider !== model.provider ||
+            event.entries.some(e => e.type === "compaction" || e.type === "context_edit")) return reset();
+        const tokens = calculateContextTokens(message.usage);
+        const window = model.contextWindow;
+        if (!window || tokens < window * PREPARE || tokens >= window) return reset();
+        const options = pi.getSettings().compaction;
+        const override = options?.modelOverrides?.[`${model.provider}/${model.id}`];
+        const keep = override?.keepRecentTokens ?? options?.keepRecentTokens ?? DEFAULT_COMPACTION_SETTINGS.keepRecentTokens;
+        const reserve = override?.reserveTokens ?? options?.reserveTokens ?? DEFAULT_COMPACTION_SETTINGS.reserveTokens;
+        if (options?.enabled === false || window - reserve <= window * ADOPT) return reset();
+
+        const sessionId = ctx.sessionManager.getSessionId();
+        const key = JSON.stringify([model.provider, model.id, window, reserve, keep, pi.getThinkingLevel()]);
+        const first = context.contextEntries[0]?.sourceEntry;
+        const checkpoint = first?.type === "compaction" ? first.id : undefined;
+        if (job) {
+            // An immutable ancestor pins the whole prefix. Only append-only progress is reusable.
+            const { anchor } = job;
+            const index = context.contextEntries.findIndex(e => e.sourceEntry.id === anchor);
+            if (job.sessionId !== sessionId || job.key !== key || job.checkpoint !== checkpoint || index < 0 ||
+                context.contextEntries.slice(index + 1).some(e => e.sourceEntry.type === "context_edit" || e.sourceEntry.type === "compaction")) return reset();
+            if (tokens >= window * ADOPT && job.draft) {
+                const draft = job.draft;
+                reset();
+                return { entries: [...event.entries, draft] };
+            }
+            return;
+        }
+        if (tokens >= window * ADOPT) return;
+        const plan = prefix(event, keep);
+        if (!plan) return;
+        const current: Job = {
+            sessionId, key, checkpoint, controller: new AbortController(), startedAt: Date.now(), anchor: event.messageEntryId, finished: false,
+        };
+        job = current;
+        activity.set(sessionId, true);
+        // One request per context cycle, even on failure. Never await it on the agent's path.
+        const { history, previousSummary, firstKeptEntryId } = plan;
+        const signal = AbortSignal.any([current.controller.signal, AbortSignal.timeout(180_000)]);
+        void generateSummaryWithUsage(history, model, undefined, undefined, undefined, signal,
+            "Preserve relevant read and modified file paths, including any unfinished turn.", previousSummary,
+            pi.getThinkingLevel(), async (m, context, options) => {
+                const stream = ctx.modelRegistry.streamSimple(m, context, options);
+                const { stopReason, usage } = await stream.result();
+                signal.throwIfAborted();
+                if (ctx.sessionManager.getSessionId() !== sessionId) throw new Error("Session changed");
+                // Record even a truncated or unused result, once. No second charge on the draft.
+                pi.appendUsage({ kind: "async_compaction", provider: model.provider, model: model.id, usage });
+                if (stopReason !== "stop") throw new Error("Incomplete summary");
+                return stream;
+            })
+            .then(({ text }) => {
+                if (job === current && text.trim()) current.draft = { type: "compaction", summary: text, firstKeptEntryId };
+            })
+            .catch(() => { /* Leave native compaction untouched. */ })
+            .finally(() => {
+                current.finished = true;
+                if (job === current) activity.set(sessionId, false);
+            });
+    }
+}
