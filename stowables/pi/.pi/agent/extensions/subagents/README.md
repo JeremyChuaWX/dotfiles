@@ -11,7 +11,8 @@ To add an agent, copy a profile, change its `name` and settings, edit the prompt
 | Worker | `false` | The tool returns a job ID immediately; a `subagent-result` message delivers the eventual findings. |
 
 Both modes share one FIFO queue (4 active by default, `PI_SUBAGENT_MAX_ACTIVE` from 1 to 64,
-16 queued). Each in-memory child has a 10-minute inactivity timeout and a 60-minute hard limit.
+16 queued). A job waiting for a slot expires after 10 minutes, even if all active children ignore
+abort. Once admitted, each child has a fresh 10-minute inactivity timeout and a 60-minute hard limit.
 Cancellation and timeouts settle the caller immediately. A stopping child holds its slot
 until it actually exits; late results are discarded. The TUI widget and its elapsed-time clock
 exist only while jobs are queued or running. Pi records each child assistant message's

@@ -6,7 +6,7 @@ type Options = {
 };
 type Entry = {
     job: Job; config: JobConfig; controller: AbortController;
-    running?: Promise<void>; onComplete?: Deliver;
+    admission?: NodeJS.Timeout; running?: Promise<void>; onComplete?: Deliver;
 };
 export const seconds = (ms: number) => `${Math.round(ms / 1000)}s`;
 
@@ -35,8 +35,14 @@ export class Manager {
         const n = (this.counters.get(profile) ?? 0) + 1;
         this.counters.set(profile, n);
         const job: Job = { id: `${profile}_${n}`, profile, task, cwd, state: "queued", createdAt: Date.now() };
-        this.entries.set(job.id, { job, config, controller: new AbortController(), onComplete });
+        const entry: Entry = { job, config, controller: new AbortController(), onComplete };
+        this.entries.set(job.id, entry);
         this.pump();
+        // A child that ignores abort can own a slot forever. Queue time is separate from runtime.
+        if (job.state === "queued") {
+            entry.admission = setTimeout(() => this.expire(entry), config.inactivityMs);
+            entry.admission.unref?.();
+        }
         return { ...job };
     }
 
@@ -46,16 +52,27 @@ export class Manager {
             if (!entry) throw new Error(`Unknown subagent job: ${id}`);
             return entry;
         });
-        for (const entry of entries) {
-            const { job } = entry;
-            if (job.state !== "queued" && job.state !== "running") continue;
-            if (job.state === "queued") this.entries.delete(job.id);
-            job.state = "cancelled";
-            entry.controller.abort();
-            this.finish(entry);
-        }
+        for (const entry of entries) this.stop(entry);
         this.notify();
         return Promise.resolve(entries.map(({ job }) => ({ ...job })));
+    }
+
+    private expire(entry: Entry) {
+        if (entry.job.state === "queued") this.stop(entry, `${seconds(entry.config.inactivityMs)} in queue without a slot`);
+    }
+
+    private stop(entry: Entry, timeout?: string) {
+        const { job } = entry;
+        if (job.state !== "queued" && job.state !== "running") return;
+        if (job.state === "queued") {
+            clearTimeout(entry.admission);
+            this.entries.delete(job.id);
+        }
+        job.state = timeout ? "timed_out" : "cancelled";
+        if (timeout) job.error = `Timed out: ${timeout}.`;
+        entry.controller.abort();
+        this.finish(entry);
+        if (timeout) this.notify(); // Explicit cancellation publishes once for the whole batch.
     }
 
     async shutdown() {
@@ -74,32 +91,32 @@ export class Manager {
     private pump() {
         // A cancelled or timed-out runner still owns its slot until it actually exits.
         const queue = [...this.entries.values()].filter(e => e.job.state === "queued");
-        const slots = this.options.maxActive - (this.entries.size - queue.length);
-        if (!this.closed) {
-            for (const entry of queue.slice(0, slots)) entry.running = this.launch(entry);
+        let slots = this.options.maxActive - (this.entries.size - queue.length);
+        for (const entry of queue) {
+            if (this.closed || slots <= 0) break;
+            // On wake a runner can finish before overdue timers have fired.
+            if (Date.now() - entry.job.createdAt >= entry.config.inactivityMs) {
+                this.expire(entry);
+                continue;
+            }
+            slots--;
+            entry.running = this.launch(entry);
         }
         this.notify();
     }
 
     private async launch(entry: Entry) {
         const { job, controller, config } = entry;
+        clearTimeout(entry.admission);
         job.state = "running";
         job.startedAt = Date.now();
-        const timeout = (reason: string) => {
-            if (job.state !== "running") return;
-            job.state = "timed_out";
-            job.error = `Timed out: ${reason}.`;
-            controller.abort();
-            this.finish(entry);
-            this.notify();
-        };
-        const hard = setTimeout(() => timeout(`hard limit of ${seconds(config.hardMs)} reached`), config.hardMs);
+        const hard = setTimeout(() => this.stop(entry, `hard limit of ${seconds(config.hardMs)} reached`), config.hardMs);
         hard.unref?.();
         let idle: NodeJS.Timeout | undefined;
         const activity = (usage?: JobUsage) => {
             if (job.state !== "running") return;
             clearTimeout(idle);
-            idle = setTimeout(() => timeout(`no activity for ${seconds(config.inactivityMs)}`), config.inactivityMs);
+            idle = setTimeout(() => this.stop(entry, `no activity for ${seconds(config.inactivityMs)}`), config.inactivityMs);
             idle.unref?.();
             if (usage) { job.usage = usage; this.notify(); }
         };

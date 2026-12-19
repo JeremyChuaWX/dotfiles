@@ -200,6 +200,49 @@ describe("Manager", () => {
         assert.match(delivered[0].error ?? "", /hard limit of 30s/);
     });
 
+    it("bounds queue wait for both profiles even if every slot is stuck after abort", async (t) => {
+        t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+        const { manager, runner, delivered } = setup({ maxActive: 1 });
+        const active = manager.spawn(config());
+        await manager.cancel([active.id]);
+        const results: JobResult[] = [];
+        manager.spawn(config(), r => results.push(r));
+        manager.spawn(config({ profile: "worker" }));
+        t.mock.timers.tick(60_000);
+        for (const list of [results, delivered]) {
+            assert.equal(list.length, 1);
+            assert.equal(list[0].status, "timed_out");
+            assert.equal(list[0].job.startedAt, undefined);
+            assert.match(list[0].error ?? "", /queue/);
+        }
+        assert.deepEqual(manager.list(), []);
+        const late = manager.spawn(config());
+        assert.equal(late.state, "queued");
+        runner.started[0].resolve(ok());
+        await flush();
+        assert.equal(runner.started.length, 2);
+        runner.started[1].resolve(ok());
+        await flush();
+        t.mock.timers.tick(60_000);
+        assert.deepEqual(delivered.map(r => r.status), ["timed_out", "completed"]);
+    });
+
+    it("does not start an expired worker if a slot frees before delayed timers run", async (t) => {
+        t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+        const { manager, runner, delivered } = setup({ maxActive: 1 });
+        manager.spawn(config());
+        manager.spawn(config({ profile: "worker", task: "expired" }));
+        manager.spawn(config({ task: "next", inactivityMs: 20_000 }));
+        t.mock.timers.setTime(Date.now() + 11_000);
+        runner.started[0].resolve(ok());
+        await flush();
+        assert.equal(runner.started[1].config.task, "next");
+        assert.deepEqual(delivered.map(r => r.status), ["completed", "timed_out"]);
+        assert.equal(delivered[1].job.startedAt, undefined);
+        runner.started[1].resolve(ok());
+        await flush();
+    });
+
     it("the hard clock starts when a queued job launches, not when it is spawned", async (t) => {
         t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
         const { manager, runner } = setup({ maxActive: 1 });
