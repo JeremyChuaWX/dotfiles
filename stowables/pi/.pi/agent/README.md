@@ -51,6 +51,45 @@ or disable the extension in restricted sessions.
 Pi handles automatic compaction and `/compact` directly. No background summaries,
 extra requests or custom thresholds. Existing checkpoints remain in their sessions.
 
+For a prospective sample, launch `pi -e ~/.pi/agent/bin/compaction-stats.ts` and run
+`/compact-stats` before leaving. The [observer](bin/compaction-stats.ts) keeps only
+in-memory counters since session start or reload. No files, transcript entries,
+network calls or background work. Normal Pi launches don't load it. It reports:
+
+- Assistant message count and reported summary tokens for successful compactions.
+- Counts and total time by trigger and outcome, from Pi's before-compact hook
+  to completion. Failures before that hook count but add no time. This is not
+  necessarily time you spent waiting.
+- Cache reads and total input tokens for the last non-error, non-aborted assistant
+  response before the latest success and the first one after it, when available.
+
+Include sessions without compactions. Separately note actual interruptions, repeated
+work or corrections after compaction. If pauses are rare, keep native. If context
+loss is the problem, test recovery before changing when Pi compacts.
+
+### Offline comparison
+
+After setup, run `npm run experiment` here in a checkout containing commit `66ff2d3`.
+The [fixture](bin/compaction.test.ts) loads the retired extension from that exact Git
+revision into a temporary directory for comparison only. `npm test` doesn't need Git.
+Both use an in-memory Pi session, synthetic files and a fake provider, never your
+sessions, settings or API credentials.
+
+1. **Scheduling:** compare native vs retired 65/80. Check for requests at an early
+   stopping point, then continue through the threshold. The explicit comparison
+   injects a 100 ms summary delay and 150 ms idle gap outside prompt timings.
+2. **Representation:** replay 23 reads with a correction and an overwritten log.
+   At Pi's cut compare native, appending only the newly summarized segment, and
+   preserving user text plus tool-result pointers. Count split-turn calls too.
+   Check whether evidence beyond Pi's summary truncation is recoverable by ID.
+
+These are structural checks, not estimates of model accuracy, real latency or cost.
+The two alternatives exist only in tests. For a model-backed trial, first repeat
+native against itself on identical disposable tasks. Then vary one policy at a time:
+compare the same pointers with and without lookup, score compliance with corrections,
+patch tests and repeated actions, and count all requests including restores. Keep
+model, effort, budgets and tool access fixed; rotate order and record cache usage.
+
 ## Optional observers
 
 `extensions/lib/activity.ts` implements `pi.activity.observe`. Providers replay display-only
