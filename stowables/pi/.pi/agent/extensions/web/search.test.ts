@@ -18,6 +18,7 @@ function setup(
         activeProvider?: string | null;
         auth?: () => Promise<AuthResult>;
         status?: number;
+        response?: Response;
     } = {},
 ) {
     // Only mock credentials and fetch: tests never read real auth files or use the network.
@@ -56,6 +57,7 @@ function setup(
                 headers: new Headers(init?.headers),
                 body: JSON.parse(String(init?.body)),
             });
+            if (options.response) return options.response;
             return Response.json(
                 { results: [{ title: "Result", url: "https://example.com" }] },
                 { status: options.status ?? 200 },
@@ -90,6 +92,7 @@ it("uses Pi Codex legacy auth regardless of the active provider or model", async
             search_query: [{ q: "test query" }],
         });
         assert.match(JSON.stringify(result.content), /https:\/\/example.com/);
+        assert.deepEqual(result.details, { truncated: false });
     }
 });
 
@@ -160,19 +163,33 @@ it("directs rejected authentication to Pi's login flow", async (t) => {
     }
 });
 
+it("discards HTTP error bodies without reading them and keeps oversized source metadata out of details", async (t) => {
+    const response = new Response("upstream failure", { status: 502 });
+    const read = t.mock.method(response, "text");
+    await assert.rejects(setup(t, { response }).search(), /HTTP 502/);
+    assert.equal(read.mock.callCount(), 0);
+    assert.equal(response.bodyUsed, true);
+    const oversized = Response.json({
+        results: [{ title: "x".repeat(220000), url: "https://example.com" }],
+    });
+    const result = await setup(t, { response: oversized }).search();
+    assert.ok(JSON.stringify(result.details).length < 512);
+    assert.match(JSON.stringify(result.content), /Output truncated/);
+});
+
 it("preserves prose and maps only known, deduplicated source references", () => {
     const results = Array.from({ length: 12 }, (_, i) => ({
         url: `https://example.com/${i}`,
         ref_id: `turn0search${i}`,
     }));
     results[11].url = results[0].url;
-    const { text, sources } = formatResults("query", {
+    const text = formatResults({
         results,
         output: "Please cite this. Excited! \uE200cite\uE202turn0search0\uE202turn0search1\uE201 [turn0search11] [turn0search10]",
     });
     assert.match(text, /Please cite this\. Excited! \[1\] \[2\] \[1\]/);
     assert.doesNotMatch(text, /turn0search/);
-    assert.equal(sources.length, 10);
+    assert.equal(text.match(/https:\/\/example.com\//g)?.length, 10);
 });
 
 it("bounds previews including their notices and keeps private complete output only for the session", async (t) => {

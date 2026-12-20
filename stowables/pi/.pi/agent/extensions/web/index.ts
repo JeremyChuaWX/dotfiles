@@ -7,16 +7,7 @@ const endpoint = "https://chatgpt.com/backend-api/codex/alpha/search";
 const parameters = Type.Object({
     query: Type.String({ minLength: 1, description: "Natural-language web search query." }),
 });
-type Source = { url: string; title: string; snippet?: string };
-type Details =
-    | { status: "searching" }
-    | {
-          status: "complete";
-          query: string;
-          sources: Source[];
-          truncated: boolean;
-          fullOutputPath?: string;
-      };
+type Source = { url: string; title?: string; snippet?: string };
 const nonEmpty = (value: unknown) =>
     typeof value === "string" ? value.trim() || undefined : undefined;
 
@@ -45,7 +36,7 @@ async function searchHeaders(ctx: ExtensionContext) {
     return headers;
 }
 
-export function formatResults(query: string, payload: { output?: unknown; results?: unknown }) {
+export function formatResults(payload: { output?: unknown; results?: unknown }) {
     const sources: Source[] = [];
     const refs = new Map<string, number>();
     for (const item of Array.isArray(payload.results) ? payload.results : []) {
@@ -56,7 +47,7 @@ export function formatResults(query: string, payload: { output?: unknown; result
             index =
                 sources.push({
                     url,
-                    title: nonEmpty(item.title) ?? url,
+                    title: nonEmpty(item.title),
                     snippet: nonEmpty(item.snippet),
                 }) - 1;
         }
@@ -75,20 +66,15 @@ export function formatResults(query: string, payload: { output?: unknown; result
             ids.includes("†") ? `[${ids.slice(ids.indexOf("†") + 1).trim()}]` : labels(ids),
         )
         .replace(/\[(turn\d+\w+(?:,\s*turn\d+\w+)*)\]/g, (_, ids: string) => labels(ids));
-    const text =
-        !output && !sources.length
-            ? `No web search results returned for ${JSON.stringify(query)}.`
-            : [
-                  `Web search results for ${JSON.stringify(query)}:`,
-                  ...(output ? ["", output] : []),
-                  "",
-                  sources.length ? "Sources:" : "Sources: none returned by provider",
-                  ...sources.map(
-                      ({ title, url, snippet }, i) =>
-                          `${i + 1}. ${title}\n   ${url}${snippet ? `\n   ${snippet}` : ""}`,
-                  ),
-              ].join("\n");
-    return { text, sources: sources.map(({ title, url }) => ({ title, url })) };
+    if (!output && !sources.length) return "No web search results returned.";
+    return [
+        ...(output ? [output, ""] : []),
+        sources.length ? "Sources:" : "Sources: none returned by provider",
+        ...sources.map(
+            ({ title, url, snippet }, i) =>
+                `${i + 1}. ${[title !== url && title, url, snippet].filter(Boolean).join("\n   ")}`,
+        ),
+    ].join("\n");
 }
 
 export default function web(pi: ExtensionAPI, request = globalThis.fetch) {
@@ -101,7 +87,7 @@ export default function web(pi: ExtensionAPI, request = globalThis.fetch) {
         session = start();
     });
     pi.on("session_shutdown", () => session.owner.cleanup());
-    pi.registerTool<typeof parameters, Details>({
+    pi.registerTool({
         name: "web_search",
         label: "Web Search",
         parameters,
@@ -120,8 +106,8 @@ export default function web(pi: ExtensionAPI, request = globalThis.fetch) {
                 commands: { search_query: [{ q: query }] },
             });
             update?.({
-                content: [{ type: "text", text: `Searching the web for: ${query}` }],
-                details: { status: "searching" },
+                content: [{ type: "text", text: "Searching the web…" }],
+                details: undefined,
             });
             try {
                 signal?.throwIfAborted();
@@ -131,27 +117,23 @@ export default function web(pi: ExtensionAPI, request = globalThis.fetch) {
                     body,
                     signal,
                 });
-                if ([401, 403].includes(response.status))
-                    throw new Error(
-                        "Codex authentication was rejected. Use /login in Pi to re-authenticate Codex legacy (openai-codex).",
-                    );
-                if (response.status === 429)
-                    throw new Error("Codex web search is rate limited; retry later.");
-                if (!response.ok)
-                    throw new Error(
-                        `Codex web search returned HTTP ${response.status}: ${(await response.text()).slice(0, 700)}`,
-                    );
+                if (!response.ok) {
+                    void response.body?.cancel().catch(() => {});
+                    if ([401, 403].includes(response.status))
+                        throw new Error(
+                            "Codex authentication was rejected. Use /login in Pi to re-authenticate Codex legacy (openai-codex).",
+                        );
+                    if (response.status === 429)
+                        throw new Error("Codex web search is rate limited; retry later.");
+                    throw new Error(`Codex web search returned HTTP ${response.status}.`);
+                }
                 const payload = await response.json();
                 if (!Array.isArray(payload?.results) && typeof payload?.output !== "string")
                     throw new Error("Unexpected Codex search response format.");
-                const { text, sources } = formatResults(query, payload);
                 signal?.throwIfAborted();
-                const { text: preview, ...details } = await owner.retain(text);
+                const { text, ...details } = await owner.retain(formatResults(payload));
                 signal?.throwIfAborted();
-                return {
-                    content: [{ type: "text", text: preview }],
-                    details: { status: "complete", query, sources, ...details },
-                };
+                return { content: [{ type: "text", text }], details };
             } catch (error) {
                 const message = signal?.aborted
                     ? "Search cancelled."

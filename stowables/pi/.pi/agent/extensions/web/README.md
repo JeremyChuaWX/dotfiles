@@ -11,6 +11,8 @@ model. Sign in with `/login openai-codex` in Pi. Credentials are resolved throug
 search, including OAuth refresh; the extension does not read credential files directly.
 There are no `CODEX_ACCESS_TOKEN` / `WEB_SEARCH_MODEL` overrides or Codex CLI credential fallback.
 
+The tool call holds the query; the answer holds the sources, not a second metadata copy. HTTP failures report status or login/rate-limit advice without reading the error body.
+
 Output is limited to 50 KB and pi's default line limit, with at most 10 sources. When a complete
 formatted result exceeds that, the extension may retain it in a private temporary `result.md` and
 include the path in the result. Retention is best-effort and capped at 10 MiB per result and 50 MiB
