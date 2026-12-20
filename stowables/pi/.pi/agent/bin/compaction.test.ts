@@ -22,6 +22,7 @@ import {
     SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import stats from "./compaction-stats.ts";
+import { childUsage } from "../extensions/subagents/subagent.ts";
 
 const compare = process.env.PI_COMPARE_RETIRED === "1";
 const marker = "EVIDENCE-7529";
@@ -223,6 +224,21 @@ it("manual compaction remains native; counters contain no transcript", async (t)
 for (const mode of ["native", "delta", "stubs"]) {
     it(`${mode}: repeated cuts with tool evidence`, { timeout: 15000 }, async (t) => {
         const f = await fixture(t, mode);
+        const model = f.session.model!;
+        let total = 0,
+            summaries = 0;
+        f.session.subscribe((event) => {
+            const charge = childUsage(event, model);
+            if (!charge) return;
+            total += charge.usage.totalTokens;
+            if (event.type === "compaction_end") {
+                summaries++;
+                assert.equal(charge.model, model.id);
+                assert.equal(charge.provider, model.provider);
+                assert.equal(childUsage({ ...event, aborted: true }, model), undefined);
+                assert.equal(childUsage({ ...event, result: undefined }, model), undefined);
+            }
+        });
         for (let i = 1; i <= 23; i++) {
             const instruction = i === 1 ? "target blue" : i === 13 ? "instead target red" : "";
             await f.step(`read log ${i} ${instruction}`, true);
@@ -231,6 +247,9 @@ for (const mode of ["native", "delta", "stubs"]) {
         const cuts = f.cuts();
         assert.equal(f.calls(), 23 * 2 + f.summaries.length, "account for every provider call");
         assert.ok(cuts.length >= 2);
+        assert.equal(summaries, mode === "stubs" ? 0 : cuts.length);
+        assert.equal(total, f.session.getSessionStats().tokens.total);
+        t.diagnostic(`child charges ${total}, summary events ${summaries}`);
         assert.ok(cuts.every((c) => !!c.fromHook === (mode !== "native")));
         // Split spans require a history request AND a turn-prefix request.
         const history = f.summaries.filter((s) => s.includes("<conversation>"));

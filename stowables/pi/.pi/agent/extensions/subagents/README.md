@@ -15,8 +15,9 @@ Both modes share one FIFO queue (4 active by default, `PI_SUBAGENT_MAX_ACTIVE` f
 abort. Once admitted, each child has a fresh 10-minute inactivity timeout and a 60-minute hard limit.
 Cancellation and timeouts settle the caller immediately. A stopping child holds its slot
 until it actually exits; late results are discarded. The TUI widget and its elapsed-time clock
-exist only while jobs are queued or running. Pi records each child assistant message's
-usage in the parent session via `pi.appendUsage()`.
+exist only while jobs are queued or running. Job totals and the parent session ledger (`pi.appendUsage()`) include
+child assistant messages and reported usage from successful native compactions.
+Pi combines split summaries into one usage record.
 
 Only a normal stop with nonempty final text is a success. Errors and token limits never fall
 back to an earlier progress message. Any text on a failed final reply is marked partial.
@@ -30,6 +31,8 @@ not persist extra copies in `details`.
 Answers up to 16,384 UTF-16 code units stay inline without writing a file. For longer
 answers, Pi receives a preview and the path to a private temporary file containing the
 entire final text, not the error or child history. If saving fails, the preview says so.
+These files intentionally survive a reload so an interrupted handoff can still read them.
+Remove sensitive files when finished; otherwise they remain until temporary storage is cleared.
 Errors have a separate 1,024-unit limit so they cannot displace a partial answer.
 
 ## Blocking calls

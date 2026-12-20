@@ -21,7 +21,11 @@ export default function statusline(pi: ExtensionAPI) {
                 const model = ctx.model;
                 if (!usage || usage.leaf !== leaf || usage.model !== model) {
                     const tokens = ctx.getContextUsage()?.tokens;
-                    usage = { leaf, model, text: tokens ? formatTokens(tokens) : "0.0k" };
+                    usage = {
+                        leaf,
+                        model,
+                        text: tokens == null ? "—" : tokens === 0 ? "0.0k" : formatTokens(tokens),
+                    };
                 }
                 const name = model?.id || "no-model";
                 const thinking = model?.reasoning ? pi.getThinkingLevel() : "";

@@ -20,7 +20,7 @@ it("registers only a single-line footer", async () => {
     const ctx = {
         mode: "tui",
         sessionManager: { getCwd: () => "/work", getLeafId: () => leaf },
-        getContextUsage: () => ({ tokens: 1500 * ++reads }),
+        getContextUsage: () => ({ tokens: [1500, 3000, 4500, null, 0][reads++] }),
         model: { id: "test-model", reasoning: true },
         ui: {
             setFooter(value: Handler) {
@@ -54,6 +54,10 @@ it("registers only a single-line footer", async () => {
         ctx.model = { id: "other", reasoning: false };
         assert.deepEqual(footer.render(120), ["/work | main | 4.5k | other"]);
         assert.equal(reads, 3);
+        leaf = "checkpoint";
+        assert.deepEqual(footer.render(120), ["/work | main | — | other"]);
+        leaf = "empty";
+        assert.deepEqual(footer.render(120), ["/work | main | 0.0k | other"]);
     } finally {
         footer.dispose();
     }

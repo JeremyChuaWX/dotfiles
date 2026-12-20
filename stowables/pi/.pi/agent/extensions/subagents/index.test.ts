@@ -35,8 +35,9 @@ async function setup(t: TestContext, customRun?: Runner, { startSession = true }
                     once: true,
                 });
             }));
-    // No provider, context-projection or ledger API is needed.
+    const ledger: unknown[] = [];
     const pi = {
+        appendUsage: (entry: unknown) => ledger.push(entry),
         on(event: string, handler: Handler) {
             handlers.set(event, handler);
         },
@@ -62,7 +63,13 @@ async function setup(t: TestContext, customRun?: Runner, { startSession = true }
         sessionManager: { getSessionId: () => sessionId },
         modelRegistry: { find: () => undefined },
     };
-    subagents(pi, { createRunner: () => run });
+    let record: Handler;
+    subagents(pi, {
+        createRunner: (_, onUsage) => {
+            record = onUsage;
+            return run;
+        },
+    });
     t.after(async () => {
         await handlers.get("session_shutdown")!({}, ctx);
         if (previous === undefined) delete process.env.TMPDIR;
@@ -96,10 +103,24 @@ async function setup(t: TestContext, customRun?: Runner, { startSession = true }
         execute,
         observe,
         resultDir,
+        ledger,
+        get record() {
+            return record;
+        },
     };
 }
 
 describe("subagent execution modes", () => {
+    it("charges only the owning session for observed child usage", async (t) => {
+        const ext = await setup(t);
+        const record = ext.record;
+        const charge = { provider: "test", model: "child", usage: { totalTokens: 34 } };
+        record(charge);
+        await ext.handlers.get("session_tree")!({}, ext.ctx);
+        record(charge);
+        assert.deepEqual(ext.ledger, [{ kind: "subagent", ...charge }]);
+    });
+
     it("blocks explorers and returns findings directly, with bounded text and full output on disk", async (t) => {
         const ext = await setup(t);
         let settled = false;

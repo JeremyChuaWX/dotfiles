@@ -1,5 +1,6 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import {
+    type AgentSessionEvent,
     createAgentSession,
     DefaultResourceLoader,
     getAgentDir,
@@ -28,10 +29,19 @@ export function finalReply(last: AssistantMessage | undefined): RunResult {
     return { text, error };
 }
 
-export function createRunner(
-    ctx: ExtensionContext,
-    record: (message: AssistantMessage) => void,
-): Runner {
+type Charge = Pick<AssistantMessage, "provider" | "model" | "usage">;
+
+// Pi aggregates both calls of a split summary into one successful result.
+export function childUsage(
+    event: AgentSessionEvent,
+    model: { provider: string; id: string },
+): Charge | undefined {
+    if (event.type === "message_end" && event.message.role === "assistant") return event.message;
+    if (event.type === "compaction_end" && !event.aborted && event.result?.usage)
+        return { provider: model.provider, model: model.id, usage: event.result.usage };
+}
+
+export function createRunner(ctx: ExtensionContext, record: (message: Charge) => void): Runner {
     return async (config, signal, activity) => {
         const { cwd, systemPrompt, task, tools, thinkingLevel } = config;
         const slash = config.model.indexOf("/");
@@ -70,11 +80,13 @@ export function createRunner(
             signal.throwIfAborted();
             signal.addEventListener("abort", abort, { once: true });
             session.subscribe((event) => {
-                if (event.type === "message_end" && event.message.role === "assistant") {
+                if (event.type === "message_end" && event.message.role === "assistant")
                     last = event.message;
-                    totalTokens += last.usage.totalTokens;
+                const charge = childUsage(event, model);
+                if (charge) {
+                    totalTokens += charge.usage.totalTokens;
                     activity(totalTokens);
-                    record(last);
+                    record(charge);
                 } else if (
                     [
                         "message_update",
