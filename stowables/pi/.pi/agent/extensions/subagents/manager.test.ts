@@ -66,6 +66,32 @@ describe("Manager", () => {
         assert.equal(manager.list().length, 0);
     });
 
+    it("a throwing result receiver cannot break timeout cleanup or the next queued job", async (t) => {
+        t.mock.timers.enable({ apis: ["setTimeout"] });
+        const logged = t.mock.method(console, "error", () => {});
+        let active = 0;
+        const { manager, runner } = setup({
+            maxActive: 1,
+            deliver: () => {
+                throw new Error("unavailable");
+            },
+            onChange: (jobs) => {
+                active = jobs.length;
+            },
+        });
+        manager.spawn(config({ inactivityMs: 100 }));
+        manager.spawn(config());
+        t.mock.timers.tick(100);
+        assert.equal(active, 1);
+        assert.equal(runner.started.length, 1);
+        runner.started[0].resolve(ok());
+        await flush();
+        runner.started[1].resolve(ok());
+        await flush();
+        assert.equal(active, 0);
+        assert.equal(logged.mock.callCount(), 2);
+    });
+
     it("keeps the full task and directory in the runner config, not snapshots", async () => {
         const { manager, runner } = setup();
         const task = "  inspect\n\t" + "x".repeat(70) + "😀 private tail";

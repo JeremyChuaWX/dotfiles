@@ -172,12 +172,9 @@ export class Manager {
         }
         // Cancellation settles callers immediately, but only a real exit frees capacity.
         if (!this.entries.delete(job.id)) return;
-        try {
-            if (!controller.signal.aborted)
-                this.finish(entry, result.error ? "failed" : "completed", result);
-        } finally {
-            this.pump();
-        }
+        if (!controller.signal.aborted)
+            this.finish(entry, result.error ? "failed" : "completed", result);
+        this.pump();
     }
 
     private finish({ job, controller, onComplete }: Entry, status: Status, result: RunResult) {
@@ -186,13 +183,17 @@ export class Manager {
         const deliver =
             onComplete ??
             (!this.closed && status !== "cancelled" ? this.options.deliver : undefined);
-        deliver?.({
-            ...result,
-            id: job.id,
-            label: job.label,
-            totalTokens: job.totalTokens,
-            status,
-            runtimeMs: Date.now() - (job.startedAt ?? job.createdAt),
-        });
+        try {
+            deliver?.({
+                ...result,
+                id: job.id,
+                label: job.label,
+                totalTokens: job.totalTokens,
+                status,
+                runtimeMs: Date.now() - (job.startedAt ?? job.createdAt),
+            });
+        } catch (error) {
+            console.error(`Could not deliver ${job.id}:`, error);
+        }
     }
 }
