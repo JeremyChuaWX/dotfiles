@@ -72,7 +72,7 @@ export function formatResults(payload: { output?: unknown; results?: unknown }) 
         sources.length ? "Sources:" : "Sources: none returned by provider",
         ...sources.map(
             ({ title, url, snippet }, i) =>
-                `${i + 1}. ${[title !== url && title, url, snippet].filter(Boolean).join("\n   ")}`,
+                `${i + 1}. ${[title !== url && title, url, snippet && !output?.includes(snippet) && snippet].filter(Boolean).join("\n   ")}`,
         ),
     ].join("\n");
 }

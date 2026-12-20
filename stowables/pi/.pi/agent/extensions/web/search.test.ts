@@ -192,6 +192,20 @@ it("preserves prose and maps only known, deduplicated source references", () => 
     assert.equal(text.match(/https:\/\/example.com\//g)?.length, 10);
 });
 
+it("omits only exact snippets already in the answer and keeps source numbering", () => {
+    const text = formatResults({
+        output: "Exact evidence [turn0search2]",
+        results: [
+            { url: "https://a.test", snippet: "Exact evidence" },
+            { url: "https://b.test", snippet: "Exact evidence!", ref_id: "turn0search2" },
+        ],
+    });
+    assert.equal(
+        text,
+        "Exact evidence [2]\n\nSources:\n1. https://a.test\n2. https://b.test\n   Exact evidence!",
+    );
+});
+
 it("bounds previews including their notices and keeps private complete output only for the session", async (t) => {
     const output = new WebOutput();
     t.after(() => output.cleanup());
