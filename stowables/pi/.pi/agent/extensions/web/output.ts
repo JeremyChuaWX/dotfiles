@@ -1,7 +1,12 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, formatSize, truncateHead } from "@earendil-works/pi-coding-agent";
+import {
+    DEFAULT_MAX_BYTES,
+    DEFAULT_MAX_LINES,
+    formatSize,
+    truncateHead,
+} from "@earendil-works/pi-coding-agent";
 
 const MiB = 1024 * 1024;
 
@@ -38,9 +43,14 @@ export class WebOutput {
                 fullOutputPath = undefined;
             }
         }
-        const detail = fullOutputPath ? `Complete output retained at: ${JSON.stringify(fullOutputPath)}` : `Complete output was not retained: ${reason}`;
+        const detail = fullOutputPath
+            ? `Complete output retained at: ${JSON.stringify(fullOutputPath)}`
+            : `Complete output was not retained: ${reason}`;
         const notice = `\n\n[Output truncated (${formatSize(totalBytes)}, ${totalLines} lines). ${detail}.]`;
-        const preview = truncateHead(text, { maxBytes: DEFAULT_MAX_BYTES - Buffer.byteLength(notice), maxLines: DEFAULT_MAX_LINES - 2 });
+        const preview = truncateHead(text, {
+            maxBytes: DEFAULT_MAX_BYTES - Buffer.byteLength(notice),
+            maxLines: DEFAULT_MAX_LINES - 2,
+        });
         return { text: preview.content + notice, truncated, fullOutputPath };
     }
 
@@ -61,12 +71,14 @@ export class WebOutput {
         try {
             await rm(dir, { recursive: true, force: true, maxRetries: 3 });
             this.directories.delete(dir);
-        } catch { /* Best effort; keep the directory for a subsequent cleanup. */ }
+        } catch {
+            /* Best effort; keep the directory for a subsequent cleanup. */
+        }
     }
 
     async cleanup() {
         this.closed = true;
         await Promise.allSettled(this.pending);
-        await Promise.all(Array.from(this.directories, dir => this.remove(dir)));
+        await Promise.all(Array.from(this.directories, (dir) => this.remove(dir)));
     }
 }

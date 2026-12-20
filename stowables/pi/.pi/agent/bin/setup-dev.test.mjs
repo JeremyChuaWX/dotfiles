@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 // No host installs or network access. Model the updater switching fnm default before deleting v1.
-test("development links follow a default Node upgrade but respect a non-default selection", t => {
+test("development links follow a default Node upgrade but respect a non-default selection", (t) => {
     const dir = mkdtempSync(join(tmpdir(), "pi setup-"));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const fnm = join(dir, "Application Support", "fnm");
@@ -21,7 +21,13 @@ test("development links follow a default Node upgrade but respect a non-default 
         const prefix = join(fnm, "node-versions", version, "installation");
         const root = join(prefix, "lib/node_modules");
         const pi = join(root, sdk);
-        for (const pkg of ["", "typebox", "@earendil-works/pi-agent-core", "@earendil-works/pi-ai", "@earendil-works/pi-tui"]) {
+        for (const pkg of [
+            "",
+            "typebox",
+            "@earendil-works/pi-agent-core",
+            "@earendil-works/pi-ai",
+            "@earendil-works/pi-tui",
+        ]) {
             const path = pkg ? join(pi, "node_modules", pkg) : pi;
             mkdirSync(path, { recursive: true });
             writeFileSync(join(path, "package.json"), '{"main":"index.js"}');
@@ -29,11 +35,18 @@ test("development links follow a default Node upgrade but respect a non-default 
         }
         return { prefix, root, pi };
     }
-    const setup = prefix => execFileSync("sh", [fileURLToPath(new URL("setup-dev.sh", import.meta.url))], {
-        cwd: dir,
-        env: { PATH: process.env.PATH, HOME: dir, npm_config_prefix: prefix, npm_config_offline: "true" },
-    });
-    const a = install("v1"), b = install("v2");
+    const setup = (prefix) =>
+        execFileSync("sh", [fileURLToPath(new URL("setup-dev.sh", import.meta.url))], {
+            cwd: dir,
+            env: {
+                PATH: process.env.PATH,
+                HOME: dir,
+                npm_config_prefix: prefix,
+                npm_config_offline: "true",
+            },
+        });
+    const a = install("v1"),
+        b = install("v2");
     symlinkSync(a.prefix, alias);
     setup(a.prefix);
     assert.equal(realpathSync(local), realpathSync(a.pi));
@@ -41,7 +54,10 @@ test("development links follow a default Node upgrade but respect a non-default 
     symlinkSync(b.prefix, alias);
     rmSync(a.prefix, { recursive: true });
     assert.equal(realpathSync(local), realpathSync(b.pi));
-    assert.equal(realpathSync(join(dir, "node_modules/typebox")), realpathSync(join(b.pi, "node_modules/typebox")));
+    assert.equal(
+        realpathSync(join(dir, "node_modules/typebox")),
+        realpathSync(join(b.pi, "node_modules/typebox")),
+    );
     const custom = install("selected");
     setup(custom.prefix);
     assert.equal(realpathSync(local), realpathSync(custom.pi));

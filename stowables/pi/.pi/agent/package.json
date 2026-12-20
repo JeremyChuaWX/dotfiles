@@ -4,6 +4,9 @@
   "type": "module",
   "scripts": {
     "setup": "sh bin/setup-dev.sh",
+    "format": "bun fmt 'extensions/**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}' 'bin/*.mjs'",
+    "check": "bun lint extensions bin && bun run format --check",
+    "loc": "bun run format && find extensions -type f | grep -E '\\.[cm]?[jt]sx?$' | grep -v '\\.test\\.' | sort | xargs wc -l",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"extensions/**/*.test.ts\" \"bin/*.test.mjs\""
   },

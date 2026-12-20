@@ -47,7 +47,12 @@ function parseRequest(value: unknown): ActivityObserveRequest | undefined {
     const request = value as Partial<ActivityObserveRequest>;
     if (typeof request.onActivity !== "function") return undefined;
     const signal = request.signal;
-    if (!signal || typeof signal.aborted !== "boolean" || typeof signal.addEventListener !== "function") return undefined;
+    if (
+        !signal ||
+        typeof signal.aborted !== "boolean" ||
+        typeof signal.addEventListener !== "function"
+    )
+        return undefined;
     return request as ActivityObserveRequest;
 }
 
@@ -56,7 +61,11 @@ function parseRequest(value: unknown): ActivityObserveRequest | undefined {
  * the extension factory so the observe listener exists before any `session_start`.
  * Observers own their interpretation; the provider never knows who is listening.
  */
-export function createActivityProvider(bus: EventBus, source: string, snapshot?: () => ActivityTask[]): ActivityProvider {
+export function createActivityProvider(
+    bus: EventBus,
+    source: string,
+    snapshot?: () => ActivityTask[],
+): ActivityProvider {
     const observers = new Set<ActivityObserveRequest>();
     let current: ActivityUpdate | undefined;
     let disposed = false;
@@ -64,7 +73,11 @@ export function createActivityProvider(bus: EventBus, source: string, snapshot?:
     const notify = (observer: ActivityObserveRequest): void => {
         if (!current) return;
         // An observer's failure must never break the provider's job lifecycle.
-        try { observer.onActivity(structuredClone(current)); } catch { /* Ignored. */ }
+        try {
+            observer.onActivity(structuredClone(current));
+        } catch {
+            /* Ignored. */
+        }
     };
 
     const unsubscribe = bus.on(ACTIVITY_OBSERVE_CHANNEL, (value: unknown) => {
@@ -72,10 +85,14 @@ export function createActivityProvider(bus: EventBus, source: string, snapshot?:
         if (disposed || !request || request.signal.aborted) return;
         if (observers.size === 0 && current) current = read(current.sessionId, current.active);
         observers.add(request);
-        request.signal.addEventListener("abort", () => {
-            observers.delete(request);
-            if (!observers.size && current) delete current.tasks;
-        }, { once: true });
+        request.signal.addEventListener(
+            "abort",
+            () => {
+                observers.delete(request);
+                if (!observers.size && current) delete current.tasks;
+            },
+            { once: true },
+        );
         notify(request);
     });
 

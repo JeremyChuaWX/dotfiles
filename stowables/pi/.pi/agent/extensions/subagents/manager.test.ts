@@ -17,11 +17,21 @@ const config = (over: Partial<JobConfig> = {}): JobConfig => ({
     ...over,
 });
 
-const ok = (text = "done"): RunResult => ({ text, partial: false, usage: { input: 1, output: 1, totalTokens: 2, cost: 0 } });
+const ok = (text = "done"): RunResult => ({
+    text,
+    partial: false,
+    usage: { input: 1, output: 1, totalTokens: 2, cost: 0 },
+});
 
 /** A runner whose jobs the test finishes by hand. */
 function fakeRunner() {
-    const started: Array<{ config: JobConfig; signal: AbortSignal; onActivity: Parameters<Runner>[2]; resolve: (r: RunResult) => void; reject: (e: unknown) => void }> = [];
+    const started: Array<{
+        config: JobConfig;
+        signal: AbortSignal;
+        onActivity: Parameters<Runner>[2];
+        resolve: (r: RunResult) => void;
+        reject: (e: unknown) => void;
+    }> = [];
     const run: Runner = (config, signal, onActivity) =>
         new Promise<RunResult>((resolve, reject) => {
             started.push({ config, signal, onActivity, resolve, reject });
@@ -34,7 +44,13 @@ const flush = () => new Promise((r) => setImmediate(r));
 function setup(options: Partial<ConstructorParameters<typeof Manager>[0]> = {}) {
     const runner = fakeRunner();
     const delivered: JobResult[] = [];
-    const manager = new Manager({ run: runner.run, deliver: (r) => delivered.push(r), maxActive: 2, maxQueued: 3, ...options });
+    const manager = new Manager({
+        run: runner.run,
+        deliver: (r) => delivered.push(r),
+        maxActive: 2,
+        maxQueued: 3,
+        ...options,
+    });
     return { manager, runner, delivered };
 }
 
@@ -120,7 +136,10 @@ describe("Manager", () => {
         const cancelling = manager.cancel([a.id]);
         const c = manager.spawn(config({ task: "third" }));
         assert.equal(runner.started.length, 1);
-        assert.deepEqual(manager.list().map(j => j.id), [b.id, c.id]);
+        assert.deepEqual(
+            manager.list().map((j) => j.id),
+            [b.id, c.id],
+        );
         assert.equal((await cancelling)[0].state, "cancelled");
         assert.equal(runner.started.length, 1);
         runner.started[0].resolve({ ...ok(), error: "Child stopped: aborted" });
@@ -154,7 +173,10 @@ describe("Manager", () => {
         runner.started[0].resolve(ok());
         await flush();
         assert.equal(runner.started.length, 1);
-        assert.deepEqual(delivered.map((r) => r.status), ["completed"]);
+        assert.deepEqual(
+            delivered.map((r) => r.status),
+            ["completed"],
+        );
     });
 
     it("a runner error delivers a failed result with the message", async () => {
@@ -206,7 +228,7 @@ describe("Manager", () => {
         const active = manager.spawn(config());
         await manager.cancel([active.id]);
         const results: JobResult[] = [];
-        manager.spawn(config(), r => results.push(r));
+        manager.spawn(config(), (r) => results.push(r));
         manager.spawn(config({ profile: "worker" }));
         t.mock.timers.tick(60_000);
         for (const list of [results, delivered]) {
@@ -224,7 +246,10 @@ describe("Manager", () => {
         runner.started[1].resolve(ok());
         await flush();
         t.mock.timers.tick(60_000);
-        assert.deepEqual(delivered.map(r => r.status), ["timed_out", "completed"]);
+        assert.deepEqual(
+            delivered.map((r) => r.status),
+            ["timed_out", "completed"],
+        );
     });
 
     it("does not start an expired worker if a slot frees before delayed timers run", async (t) => {
@@ -237,7 +262,10 @@ describe("Manager", () => {
         runner.started[0].resolve(ok());
         await flush();
         assert.equal(runner.started[1].config.task, "next");
-        assert.deepEqual(delivered.map(r => r.status), ["completed", "timed_out"]);
+        assert.deepEqual(
+            delivered.map((r) => r.status),
+            ["completed", "timed_out"],
+        );
         assert.equal(delivered[1].job.startedAt, undefined);
         runner.started[1].resolve(ok());
         await flush();
@@ -288,7 +316,9 @@ describe("Manager", () => {
         const { manager, runner, delivered } = setup({ maxActive: 1 });
         manager.spawn(config());
         let completed!: JobResult;
-        const queued = manager.spawn(config(), (result) => { completed = result; });
+        const queued = manager.spawn(config(), (result) => {
+            completed = result;
+        });
         await manager.cancel([queued.id]);
         assert.equal(completed.status, "cancelled");
         assert.equal(runner.started.length, 1);
@@ -299,7 +329,9 @@ describe("Manager", () => {
         t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
         const { manager, runner, delivered } = setup();
         let completed!: JobResult;
-        manager.spawn(config(), (result) => { completed = result; });
+        manager.spawn(config(), (result) => {
+            completed = result;
+        });
         t.mock.timers.tick(10_000);
         assert.equal(completed.status, "timed_out", "caller is released before the runner exits");
         runner.started[0].reject(new Error("aborted"));
@@ -323,7 +355,7 @@ describe("Manager", () => {
         assert.equal(runner.started[0].signal.aborted, false);
     });
 
-    it("releases both deadlines on abort even when the runner ignores cancellation", async t => {
+    it("releases both deadlines on abort even when the runner ignores cancellation", async (t) => {
         t.mock.timers.enable({ apis: ["setTimeout"] });
         const clear = t.mock.method(globalThis, "clearTimeout");
         const { manager, runner } = setup();
@@ -339,7 +371,7 @@ describe("Manager", () => {
         t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
         const { manager, runner } = setup();
         const completions: JobResult[] = [];
-        manager.spawn(config(), result => completions.push(result));
+        manager.spawn(config(), (result) => completions.push(result));
         let done = false;
         const pending = manager.shutdown().then(() => {
             done = true;
@@ -348,7 +380,10 @@ describe("Manager", () => {
         t.mock.timers.tick(5_000);
         await pending;
         assert.equal(done, true);
-        assert.deepEqual(completions.map(r => r.status), ["cancelled"]);
+        assert.deepEqual(
+            completions.map((r) => r.status),
+            ["cancelled"],
+        );
         runner.started[0].resolve(ok("late"));
         await flush();
         assert.equal(completions.length, 1);

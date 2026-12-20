@@ -5,7 +5,12 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 const key = "PI_PROMPT_EDITOR_LAST_ASSISTANT_FILE";
-const text = (message: AssistantMessage) => message.content.filter(c => c.type === "text").map(c => c.text).join("\n").trimEnd();
+const text = (message: AssistantMessage) =>
+    message.content
+        .filter((c) => c.type === "text")
+        .map((c) => c.text)
+        .join("\n")
+        .trimEnd();
 
 export default function promptEditorReference(pi: ExtensionAPI) {
     let dir: string | undefined;

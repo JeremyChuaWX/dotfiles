@@ -87,6 +87,15 @@ npm run typecheck
 npm test
 ```
 
+Bun 1.5 is only for development checks. `bun run check` runs `bun lint` and
+`bun fmt --check`; `bun run format` applies the formatter. Pi, SDK setup,
+typechecking and tests stay on Node. No Bun installation is needed to run Pi.
+
+`bun run loc` formats code in place, then counts physical JS/TS lines in `extensions/`,
+including comments and blank lines, excluding `*.test.*`. Count the editor wrapper
+separately. For comparisons use the same Bun version (baseline: 1.5.0) and
+[bunfig.toml](bunfig.toml) on both revisions; reformat the baseline if these change.
+
 ## Prompt editor
 
 Ctrl+G uses Pi's `externalEditor` setting to invoke

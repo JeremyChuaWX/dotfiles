@@ -14,7 +14,8 @@ export default function statusline(pi: ExtensionAPI) {
             invalidate() {},
             render(width) {
                 const cwd = ctx.sessionManager.getCwd();
-                const dir = cwd === home || cwd.startsWith(home + sep) ? `~${cwd.slice(home.length)}` : cwd;
+                const dir =
+                    cwd === home || cwd.startsWith(home + sep) ? `~${cwd.slice(home.length)}` : cwd;
                 // Pi projects the whole branch for getContextUsage(), even on cursor redraws.
                 const leaf = ctx.sessionManager.getLeafId();
                 const model = ctx.model;
@@ -24,8 +25,19 @@ export default function statusline(pi: ExtensionAPI) {
                 }
                 const name = model?.id || "no-model";
                 const thinking = model?.reasoning ? pi.getThinkingLevel() : "";
-                const parts = [dir, data.getGitBranch(), usage.text, thinking ? `${name} ${thinking}` : name];
-                return [truncateToWidth(theme.fg("dim", parts.filter(Boolean).join(" | ")), width, theme.fg("dim", "..."))];
+                const parts = [
+                    dir,
+                    data.getGitBranch(),
+                    usage.text,
+                    thinking ? `${name} ${thinking}` : name,
+                ];
+                return [
+                    truncateToWidth(
+                        theme.fg("dim", parts.filter(Boolean).join(" | ")),
+                        width,
+                        theme.fg("dim", "..."),
+                    ),
+                ];
             },
         }));
     });

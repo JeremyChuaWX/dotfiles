@@ -12,7 +12,9 @@ import type { JobConfig, RunResult, Runner } from "./protocol.ts";
 type Handler = (...args: any[]) => any;
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
 const done = (text = "## Finding\n\nFound it."): RunResult => ({
-    text, partial: false, usage: { input: 3000, output: 2000, totalTokens: 5000, cost: 0 },
+    text,
+    partial: false,
+    usage: { input: 3000, output: 2000, totalTokens: 5000, cost: 0 },
 });
 
 async function setup(t: TestContext, customRun?: Runner, { startSession = true } = {}) {
@@ -21,23 +23,43 @@ async function setup(t: TestContext, customRun?: Runner, { startSession = true }
     const renderers = new Map<string, Handler>();
     const sent: Array<{ message: any; options: any }> = [];
     const events = createEventBus();
-    const started: Array<{ config: JobConfig; signal: AbortSignal; resolve: (r: RunResult) => void; reject: (e: Error) => void }> = [];
-    const run: Runner = customRun ?? ((config, signal) => new Promise((resolve, reject) => {
-        started.push({ config, signal, resolve, reject });
-        signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
-    }));
+    const started: Array<{
+        config: JobConfig;
+        signal: AbortSignal;
+        resolve: (r: RunResult) => void;
+        reject: (e: Error) => void;
+    }> = [];
+    const run: Runner =
+        customRun ??
+        ((config, signal) =>
+            new Promise((resolve, reject) => {
+                started.push({ config, signal, resolve, reject });
+                signal.addEventListener("abort", () => reject(new Error("aborted")), {
+                    once: true,
+                });
+            }));
     // No provider, context-projection or ledger API is needed.
     const pi = {
-        on(event: string, handler: Handler) { handlers.set(event, handler); },
-        registerTool(tool: any) { tools.set(tool.name, tool); },
-        registerMessageRenderer(type: string, renderer: Handler) { renderers.set(type, renderer); },
-        sendMessage(message: any, options: any) { sent.push({ message, options }); },
+        on(event: string, handler: Handler) {
+            handlers.set(event, handler);
+        },
+        registerTool(tool: any) {
+            tools.set(tool.name, tool);
+        },
+        registerMessageRenderer(type: string, renderer: Handler) {
+            renderers.set(type, renderer);
+        },
+        sendMessage(message: any, options: any) {
+            sent.push({ message, options });
+        },
         events,
     } as unknown as ExtensionAPI;
     const sessionId = `subagent-extension-test-${process.pid}-${Math.random()}`;
     const resultDir = path.join(os.tmpdir(), "pi-subagents", sessionId);
     const ctx = {
-        cwd: "/work", mode: "rpc", model: undefined,
+        cwd: "/work",
+        mode: "rpc",
+        model: undefined,
         sessionManager: { getSessionId: () => sessionId },
         modelRegistry: { find: () => undefined },
     };
@@ -47,12 +69,18 @@ async function setup(t: TestContext, customRun?: Runner, { startSession = true }
         fs.rmSync(resultDir, { recursive: true, force: true });
     });
     if (startSession) await handlers.get("session_start")!({}, ctx);
-    const execute = (name: string, signal?: AbortSignal): Promise<any> => tools.get(name)!.execute("call_1", { task: "inspect it", cwd: "src" }, signal, undefined, ctx);
+    const execute = (name: string, signal?: AbortSignal): Promise<any> =>
+        tools
+            .get(name)!
+            .execute("call_1", { task: "inspect it", cwd: "src" }, signal, undefined, ctx);
     /** Registers an activity observer the way another extension would, from its own session_start. */
     const observe = () => {
         const updates: ActivityUpdate[] = [];
         const controller = new AbortController();
-        pi.events.emit(ACTIVITY_OBSERVE_CHANNEL, { onActivity: (update: ActivityUpdate) => updates.push(update), signal: controller.signal });
+        pi.events.emit(ACTIVITY_OBSERVE_CHANNEL, {
+            onActivity: (update: ActivityUpdate) => updates.push(update),
+            signal: controller.signal,
+        });
         return { updates, controller };
     };
     return { handlers, tools, renderers, sent, events, started, ctx, sessionId, execute, observe };
@@ -62,7 +90,10 @@ describe("subagent execution modes", () => {
     it("blocks explorers and returns findings directly, with bounded text and full output on disk", async (t) => {
         const ext = await setup(t);
         let settled = false;
-        const pending = ext.execute("explorer").then((result) => { settled = true; return result; });
+        const pending = ext.execute("explorer").then((result) => {
+            settled = true;
+            return result;
+        });
         await flush();
         assert.equal(settled, false);
         assert.equal(ext.started.length, 1);
@@ -114,15 +145,28 @@ describe("subagent execution modes", () => {
         assert.deepEqual(options, { deliverAs: "steer", triggerTurn: true });
 
         initTheme("dark", false);
-        const theme = { fg: (_: string, text: string) => text, bg: (_: string, text: string) => text, bold: (text: string) => text };
+        const theme = {
+            fg: (_: string, text: string) => text,
+            bg: (_: string, text: string) => text,
+            bold: (text: string) => text,
+        };
         const renderer = ext.renderers.get("subagent-result")!;
         const original = JSON.stringify(message);
-        const render = (expanded: boolean) => renderer(message, {
-            expanded, outputPad: 1, keyHint: (id: string, description: string) => {
-                assert.equal(id, "app.tools.expand");
-                return `ctrl+o ${description}`;
-            },
-        }, theme).render(120).join("\n");
+        const render = (expanded: boolean) =>
+            renderer(
+                message,
+                {
+                    expanded,
+                    outputPad: 1,
+                    keyHint: (id: string, description: string) => {
+                        assert.equal(id, "app.tools.expand");
+                        return `ctrl+o ${description}`;
+                    },
+                },
+                theme,
+            )
+                .render(120)
+                .join("\n");
         const collapsed = render(false);
         const expanded = render(true);
         assert.match(collapsed, /worker_1/);
@@ -181,7 +225,9 @@ describe("subagent execution modes", () => {
     });
 
     it("handles a synchronous runner exception without leaving a blocking call pending", async (t) => {
-        const ext = await setup(t, () => { throw new Error("setup failed"); });
+        const ext = await setup(t, () => {
+            throw new Error("setup failed");
+        });
         await assert.rejects(ext.execute("explorer"), /setup failed/);
         assert.equal(ext.sent.length, 0);
     });
@@ -201,7 +247,9 @@ describe("activity provider", () => {
     it("replays the current session state to an observer on registration", async (t) => {
         const ext = await setup(t);
         const { updates } = ext.observe();
-        assert.deepEqual(updates, [{ source: "subagents", sessionId: ext.sessionId, active: false }]);
+        assert.deepEqual(updates, [
+            { source: "subagents", sessionId: ext.sessionId, active: false },
+        ]);
     });
 
     it("reports nothing before session start, then the fresh inactive session", async (t) => {
@@ -209,15 +257,20 @@ describe("activity provider", () => {
         const { updates } = ext.observe();
         assert.deepEqual(updates, []);
         await ext.handlers.get("session_start")!({}, ext.ctx);
-        assert.deepEqual(updates, [{ source: "subagents", sessionId: ext.sessionId, active: false }]);
+        assert.deepEqual(updates, [
+            { source: "subagents", sessionId: ext.sessionId, active: false },
+        ]);
     });
 
-    it("reports task changes even while busy, without publishing prompts", async t => {
+    it("reports task changes even while busy, without publishing prompts", async (t) => {
         const ext = await setup(t);
         const { updates } = ext.observe();
         await ext.execute("worker");
         await ext.execute("worker");
-        assert.deepEqual(updates.at(-1)?.tasks?.map(task => task.id), ["worker_1", "worker_2"]);
+        assert.deepEqual(
+            updates.at(-1)?.tasks?.map((task) => task.id),
+            ["worker_1", "worker_2"],
+        );
         assert.doesNotMatch(JSON.stringify(updates), /inspect it/);
         for (const job of ext.started) job.resolve(done());
         await flush();
@@ -257,7 +310,9 @@ describe("activity provider", () => {
     it("isolates provider state from a throwing observer", async (t) => {
         const ext = await setup(t);
         ext.events.emit(ACTIVITY_OBSERVE_CHANNEL, {
-            onActivity: () => { throw new Error("observer bug"); },
+            onActivity: () => {
+                throw new Error("observer bug");
+            },
             signal: new AbortController().signal,
         });
         const { updates } = ext.observe();

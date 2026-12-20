@@ -1,12 +1,19 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createEventBus, type EventBus } from "@earendil-works/pi-coding-agent";
-import { ACTIVITY_OBSERVE_CHANNEL, createActivityProvider, type ActivityUpdate } from "./activity.ts";
+import {
+    ACTIVITY_OBSERVE_CHANNEL,
+    createActivityProvider,
+    type ActivityUpdate,
+} from "./activity.ts";
 
 function observe(bus: EventBus) {
     const updates: ActivityUpdate[] = [];
     const controller = new AbortController();
-    bus.emit(ACTIVITY_OBSERVE_CHANNEL, { onActivity: (update: ActivityUpdate) => updates.push(update), signal: controller.signal });
+    bus.emit(ACTIVITY_OBSERVE_CHANNEL, {
+        onActivity: (update: ActivityUpdate) => updates.push(update),
+        signal: controller.signal,
+    });
     return { updates, controller };
 }
 
@@ -33,7 +40,10 @@ describe("activity provider", () => {
         provider.set("s1", false);
         provider.set("s1", true);
         provider.set("s1", true);
-        assert.deepEqual(updates.map((update) => update.active), [false, true]);
+        assert.deepEqual(
+            updates.map((update) => update.active),
+            [false, true],
+        );
 
         // Rebinding reports the new session inactive; the old session's updates are inert.
         provider.start("s2");
@@ -46,7 +56,10 @@ describe("activity provider", () => {
         const bus = createEventBus();
         let reads = 0;
         const tasks = [{ id: "1", label: "one", startedAt: 1 }];
-        const provider = createActivityProvider(bus, "tasks", () => { reads++; return tasks.slice(); });
+        const provider = createActivityProvider(bus, "tasks", () => {
+            reads++;
+            return tasks.slice();
+        });
         provider.start("s");
         provider.set("s", false);
         assert.equal(reads, 0);
@@ -75,10 +88,16 @@ describe("activity provider", () => {
         const aborted = new AbortController();
         aborted.abort();
         for (const payload of [
-            undefined, null, 42, {}, { onActivity: "nope", signal: new AbortController().signal },
-            { onActivity: () => calls.push(1) }, { onActivity: () => calls.push(1), signal: {} },
+            undefined,
+            null,
+            42,
+            {},
+            { onActivity: "nope", signal: new AbortController().signal },
+            { onActivity: () => calls.push(1) },
+            { onActivity: () => calls.push(1), signal: {} },
             { onActivity: () => calls.push(1), signal: aborted.signal },
-        ]) bus.emit(ACTIVITY_OBSERVE_CHANNEL, payload);
+        ])
+            bus.emit(ACTIVITY_OBSERVE_CHANNEL, payload);
         provider.set("s1", true);
         assert.deepEqual(calls, []);
     });

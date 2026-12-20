@@ -24,6 +24,15 @@ export type Job = Task & {
     result?: RunResult;
     error?: string;
 };
-export type JobResult = Omit<RunResult, "usage"> & { job: Job; status: Status; runtimeMs: number; usage?: JobUsage };
-export type Runner = (config: JobConfig, signal: AbortSignal, onActivity: (usage?: JobUsage) => void) => Promise<RunResult>;
+export type JobResult = Omit<RunResult, "usage"> & {
+    job: Job;
+    status: Status;
+    runtimeMs: number;
+    usage?: JobUsage;
+};
+export type Runner = (
+    config: JobConfig,
+    signal: AbortSignal,
+    onActivity: (usage?: JobUsage) => void,
+) => Promise<RunResult>;
 export type Deliver = (result: JobResult) => void;
