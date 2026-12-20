@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 test("development links follow a default Node upgrade but respect a non-default selection", (t) => {
     const dir = mkdtempSync(join(tmpdir(), "pi setup-"));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
-    const fnm = join(dir, "Application Support", "fnm");
+    const fnm = join(dir, ".local", "share", "fnm");
     const alias = join(fnm, "aliases", "default");
     const sdk = "@earendil-works/pi-coding-agent";
     const local = join(dir, "node_modules", sdk);

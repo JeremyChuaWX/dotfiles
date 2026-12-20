@@ -26,8 +26,9 @@ else
 fi
 
 echo "installing Node.js with fnm"
-# Match .zshenv before the shell configuration has been stowed.
-export FNM_DIR="$HOME/.local/share/fnm"
+# .zshenv is not stowed yet; without FNM_DIR fnm would install into ~/Library/Application Support.
+export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+export FNM_DIR="$XDG_DATA_HOME/fnm"
 export PATH="$FNM_DIR/aliases/default/bin:$PATH"
 "$DOTFILES_DIR/stowables/scripts/.local/bin/update" node
 
