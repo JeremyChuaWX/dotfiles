@@ -33,19 +33,15 @@ it("mounts the widget and runs its clock only while there are jobs", (t) => {
     const jobs: Job[] = [
         {
             id: "explorer_1",
-            profile: "explorer",
-            task: "Inspect",
-            cwd: "/work",
+            label: "Inspect",
             state: "running",
             createdAt: 5000,
             startedAt: 6000,
-            usage: { input: 3000, output: 2000, totalTokens: 5000, cost: 0 },
+            totalTokens: 5000,
         },
         {
             id: "worker_1",
-            profile: "worker",
-            task: "Implement",
-            cwd: "/work",
+            label: "Implement",
             state: "queued",
             createdAt: 8000,
         },

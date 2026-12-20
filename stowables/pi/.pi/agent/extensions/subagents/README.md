@@ -20,8 +20,17 @@ usage in the parent session via `pi.appendUsage()`.
 
 Only a normal stop with nonempty final text is a success. Errors and token limits never fall
 back to an earlier progress message. Any text on a failed final reply is marked partial.
-Pi receives a preview of up to 16,384 UTF-16 code units plus metadata; the full final text is
-saved in a private temporary file, not the child's entire conversation or tool history.
+
+The full task stays in the original tool call and runner configuration. Job snapshots,
+`subagent_list` and completion headers use a single-line task label (up to 80 UTF-16 code
+units). Results report the ID, status, elapsed time and token count when available. The
+answer appears once, in message content. Start, list, cancel and completion results do
+not persist extra copies in `details`.
+
+Answers up to 16,384 UTF-16 code units stay inline without writing a file. For longer
+answers, Pi receives a preview and the path to a private temporary file containing the
+entire final text, not the error or child history. If saving fails, the preview says so.
+Errors have a separate 1,024-unit limit so they cannot displace a partial answer.
 
 ## Blocking calls
 
@@ -42,8 +51,8 @@ concurrently under Pi's tool execution policy and the manager's concurrency limi
 The parent may finish its turn while the child continues. Results are injected
 through Pi's normal extension message API and trigger a new turn when idle.
 Only these background completion messages use a custom renderer, showing a compact
-summary or expanded findings according to Pi's built-in Ctrl-O state. Pi's default
-custom-message renderer does not collapse its content.
+summary or expanded findings according to Pi's built-in Ctrl-O state. Both views read
+message content directly, including when replaying completions from older sessions.
 The parent tool's abort signal does not own an already-launched background job.
 Use `subagent_cancel` for explicit cancellation; cancelled background jobs do not
 inject results. Session shutdown/reload cancels both kinds and suppresses late
@@ -54,7 +63,8 @@ This uses ordinary Pi tools and extension messages, with no native async provide
 ## Activity
 
 The widget and optional activity provider use the same job snapshot. Only IDs, labels
-and start times go to activity observers, never the job's prompt or directory.
+and start times go to activity observers. Observer labels use the ID and queue state,
+never the task label, prompt or directory.
 The provider in `../lib/activity.ts` knows nothing about who listens: observers
 register themselves, so integrations (e.g. a remote-control bridge) keep their own
 code in their own packages.

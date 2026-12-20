@@ -30,7 +30,7 @@ export function createJobWidget(ctx: ExtensionContext) {
                         const now = Date.now();
                         return jobs.map((job) => {
                             const elapsed = seconds(now - (job.startedAt ?? job.createdAt));
-                            const line = `[${job.id}] ${job.state} ${elapsed} ${formatTokens(job.usage?.totalTokens ?? 0)}`;
+                            const line = `[${job.id}] ${job.state} ${elapsed} ${formatTokens(job.totalTokens ?? 0)}`;
                             return truncateToWidth(theme.fg("dim", line), width);
                         });
                     },

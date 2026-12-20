@@ -9,7 +9,8 @@ extensions at runtime.
 
 - `extensions/async-compaction/` — prepare a checkpoint while work continues.
 - `extensions/monitor/` — background scripts that push stdout events into Pi.
-- `extensions/subagents/` — blocking read-only explorer, background worker, list and cancel.
+- [Subagents](extensions/subagents/README.md) — blocking read-only explorer, background worker,
+  list and cancel. Only oversized answers create private output files.
 - `extensions/web/` — standalone Codex search with bounded results and private output files.
 - `extensions/statusline/` — single-line footer; subagent progress is a separate widget.
 - `extensions/prompt-editor-reference.ts` — passes the latest reply to the Ctrl+G wrapper.

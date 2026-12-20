@@ -6,18 +6,18 @@ import {
     SessionManager,
     type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import type { JobUsage, Runner, RunResult } from "./protocol.ts";
+import type { Runner, RunResult } from "./protocol.ts";
 
 // Only the terminal reply answers the task. getLastAssistantText() can skip errors
 // and return a previous progress message, which is not a successful result.
-export function finalReply(last: AssistantMessage | undefined, usage: JobUsage): RunResult {
+export function finalReply(last: AssistantMessage | undefined): RunResult {
     const text =
         last?.content
             .filter((c) => c.type === "text")
             .map((c) => c.text)
             .join("")
             .trim() ?? "";
-    if (last?.stopReason === "stop" && text) return { text, usage, partial: false };
+    if (last?.stopReason === "stop" && text) return { text };
     const error =
         last?.errorMessage ||
         (last?.stopReason === "length"
@@ -25,7 +25,7 @@ export function finalReply(last: AssistantMessage | undefined, usage: JobUsage):
             : !last || last.stopReason === "stop"
               ? "No final assistant text."
               : `Child stopped: ${last.stopReason}.`);
-    return { text, usage, partial: !!text, error };
+    return { text, error };
 }
 
 export function createRunner(
@@ -64,7 +64,7 @@ export function createRunner(
             sessionManager: SessionManager.inMemory(cwd),
         });
         const abort = () => void session.abort().catch(() => {});
-        const totals = { input: 0, output: 0, totalTokens: 0, cost: 0 };
+        let totalTokens = 0;
         let last: AssistantMessage | undefined;
         try {
             signal.throwIfAborted();
@@ -72,12 +72,8 @@ export function createRunner(
             session.subscribe((event) => {
                 if (event.type === "message_end" && event.message.role === "assistant") {
                     last = event.message;
-                    const { usage } = last;
-                    totals.input += usage.input;
-                    totals.output += usage.output;
-                    totals.totalTokens += usage.totalTokens;
-                    totals.cost += usage.cost.total;
-                    activity({ ...totals });
+                    totalTokens += last.usage.totalTokens;
+                    activity(totalTokens);
                     record(last);
                 } else if (
                     [
@@ -93,7 +89,7 @@ export function createRunner(
                     activity();
             });
             await session.prompt(task, { expandPromptTemplates: false, source: "extension" });
-            return finalReply(last, totals);
+            return finalReply(last);
         } finally {
             signal.removeEventListener("abort", abort);
             session.dispose();

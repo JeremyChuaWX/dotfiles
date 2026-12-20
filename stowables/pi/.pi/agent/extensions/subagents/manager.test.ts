@@ -17,11 +17,7 @@ const config = (over: Partial<JobConfig> = {}): JobConfig => ({
     ...over,
 });
 
-const ok = (text = "done"): RunResult => ({
-    text,
-    partial: false,
-    usage: { input: 1, output: 1, totalTokens: 2, cost: 0 },
-});
+const ok = (text = "done"): RunResult => ({ text });
 
 /** A runner whose jobs the test finishes by hand. */
 function fakeRunner() {
@@ -65,8 +61,20 @@ describe("Manager", () => {
         assert.equal(delivered.length, 1);
         assert.equal(delivered[0].status, "completed");
         assert.equal(delivered[0].text, "found it");
-        assert.equal(delivered[0].job.id, job.id);
+        assert.equal(delivered[0].id, job.id);
+        assert.equal(JSON.stringify(delivered).match(/found it/g)?.length, 1);
         assert.equal(manager.list().length, 0);
+    });
+
+    it("keeps the full task and directory in the runner config, not snapshots", async () => {
+        const { manager, runner } = setup();
+        const task = "  inspect\n\t" + "x".repeat(70) + "😀 private tail";
+        const job = manager.spawn(config({ task }));
+        assert.equal(runner.started[0].config.task, task);
+        assert.equal(job.label, "inspect " + "x".repeat(70) + "…");
+        const snapshots = [job, ...manager.list(), ...(await manager.cancel([job.id]))];
+        assert.doesNotMatch(JSON.stringify(snapshots), /private tail|task|cwd|systemPrompt|result/);
+        runner.started[0].resolve(ok());
     });
 
     it("queues spawns beyond maxActive and starts them in order when a slot frees", async () => {
@@ -98,8 +106,8 @@ describe("Manager", () => {
             { id: b.id, state: "queued" },
         ]);
 
-        runner.started[0].onActivity({ input: 1200, output: 300, totalTokens: 1500, cost: 0 });
-        assert.equal(manager.list().find((job) => job.id === a.id)?.usage?.totalTokens, 1500);
+        runner.started[0].onActivity(1500);
+        assert.equal(manager.list().find((job) => job.id === a.id)?.totalTokens, 1500);
 
         runner.started[0].resolve(ok());
         await flush();
@@ -155,10 +163,9 @@ describe("Manager", () => {
     it("reports a resolved provider error as failure and retains incomplete text", async () => {
         const { manager, runner, delivered } = setup();
         manager.spawn(config());
-        runner.started[0].resolve({ ...ok("incomplete"), error: "provider error", partial: true });
+        runner.started[0].resolve({ text: "incomplete", error: "provider error" });
         await flush();
         assert.equal(delivered[0].status, "failed");
-        assert.equal(delivered[0].partial, true);
         assert.equal(delivered[0].text, "incomplete");
         assert.equal(delivered[0].error, "provider error");
     });
@@ -230,11 +237,12 @@ describe("Manager", () => {
         const results: JobResult[] = [];
         manager.spawn(config(), (r) => results.push(r));
         manager.spawn(config({ profile: "worker" }));
-        t.mock.timers.tick(60_000);
+        t.mock.timers.tick(10_000);
+        assert.equal(runner.started.length, 1);
         for (const list of [results, delivered]) {
             assert.equal(list.length, 1);
             assert.equal(list[0].status, "timed_out");
-            assert.equal(list[0].job.startedAt, undefined);
+            assert.equal(list[0].runtimeMs, 10_000);
             assert.match(list[0].error ?? "", /queue/);
         }
         assert.deepEqual(manager.list(), []);
@@ -266,7 +274,7 @@ describe("Manager", () => {
             delivered.map((r) => r.status),
             ["completed", "timed_out"],
         );
-        assert.equal(delivered[1].job.startedAt, undefined);
+        assert.equal(delivered[1].runtimeMs, 11_000);
         runner.started[1].resolve(ok());
         await flush();
     });

@@ -11,11 +11,7 @@ import type { JobConfig, RunResult, Runner } from "./protocol.ts";
 
 type Handler = (...args: any[]) => any;
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
-const done = (text = "## Finding\n\nFound it."): RunResult => ({
-    text,
-    partial: false,
-    usage: { input: 3000, output: 2000, totalTokens: 5000, cost: 0 },
-});
+const done = (text = "## Finding\n\nFound it."): RunResult => ({ text });
 
 async function setup(t: TestContext, customRun?: Runner, { startSession = true } = {}) {
     const handlers = new Map<string, Handler>();
@@ -26,14 +22,15 @@ async function setup(t: TestContext, customRun?: Runner, { startSession = true }
     const started: Array<{
         config: JobConfig;
         signal: AbortSignal;
+        activity: Parameters<Runner>[2];
         resolve: (r: RunResult) => void;
         reject: (e: Error) => void;
     }> = [];
     const run: Runner =
         customRun ??
-        ((config, signal) =>
+        ((config, signal, activity) =>
             new Promise((resolve, reject) => {
-                started.push({ config, signal, resolve, reject });
+                started.push({ config, signal, activity, resolve, reject });
                 signal.addEventListener("abort", () => reject(new Error("aborted")), {
                     once: true,
                 });
@@ -55,7 +52,9 @@ async function setup(t: TestContext, customRun?: Runner, { startSession = true }
         events,
     } as unknown as ExtensionAPI;
     const sessionId = `subagent-extension-test-${process.pid}-${Math.random()}`;
-    const resultDir = path.join(os.tmpdir(), "pi-subagents", sessionId);
+    const resultDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-results-test-"));
+    const previous = process.env.TMPDIR;
+    process.env.TMPDIR = resultDir;
     const ctx = {
         cwd: "/work",
         mode: "rpc",
@@ -66,6 +65,8 @@ async function setup(t: TestContext, customRun?: Runner, { startSession = true }
     subagents(pi, { createRunner: () => run });
     t.after(async () => {
         await handlers.get("session_shutdown")!({}, ctx);
+        if (previous === undefined) delete process.env.TMPDIR;
+        else process.env.TMPDIR = previous;
         fs.rmSync(resultDir, { recursive: true, force: true });
     });
     if (startSession) await handlers.get("session_start")!({}, ctx);
@@ -83,7 +84,19 @@ async function setup(t: TestContext, customRun?: Runner, { startSession = true }
         });
         return { updates, controller };
     };
-    return { handlers, tools, renderers, sent, events, started, ctx, sessionId, execute, observe };
+    return {
+        handlers,
+        tools,
+        renderers,
+        sent,
+        events,
+        started,
+        ctx,
+        sessionId,
+        execute,
+        observe,
+        resultDir,
+    };
 }
 
 describe("subagent execution modes", () => {
@@ -104,15 +117,23 @@ describe("subagent execution modes", () => {
         assert.equal(updates[0].tasks?.[0]?.id, "explorer_1");
         assert.equal(snapshots.mock.callCount(), 0, "late observers reuse the last snapshot");
         const listed = await ext.tools.get("subagent_list")!.execute("list", {});
-        assert.match(listed.content[0].text, /explorer_1.*running/);
+        assert.match(listed.content[0].text, /explorer_1.*running.*inspect it/);
+        assert.equal(listed.details, undefined);
 
-        const text = "Explorer finding\n" + "x".repeat(20_000);
+        const text = "Explorer finding\n".padEnd(16_382, "x") + "😀 omitted";
         ext.started[0].resolve(done(text));
         const result = await pending;
         assert.match(result.content[0].text, /Explorer finding/);
         assert.match(result.content[0].text, /truncated/);
-        assert.equal(result.details.status, "completed");
-        assert.equal(fs.readFileSync(result.details.location, "utf8"), text);
+        assert.equal(result.details, undefined);
+        const output = result.content[0].text;
+        assert.match(output, /explorer_1.*completed/);
+        assert.ok(output.isWellFormed());
+        assert.doesNotMatch(output, /omitted/);
+        const file = output.match(/Full output: (.+)/)[1];
+        assert.equal(fs.readFileSync(file, "utf8"), text);
+        assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+        assert.equal(fs.statSync(path.dirname(file)).mode & 0o777, 0o700);
         assert.equal(ext.sent.length, 0);
         assert.equal(updates.at(-1)?.active, false);
         assert.equal(snapshots.mock.callCount(), 2, "explicit list and completion only");
@@ -130,10 +151,11 @@ describe("subagent execution modes", () => {
         const parent = new AbortController();
         const spawned = await ext.execute("worker", parent.signal);
         assert.match(spawned.content[0].text, /Started worker_1/);
-        assert.equal(spawned.details.id, "worker_1");
+        assert.equal(spawned.details, undefined);
         assert.equal(ext.sent.length, 0);
         parent.abort(); // Background lifetime is independent of the parent tool invocation.
         assert.equal(ext.started[0].signal.aborted, false);
+        ext.started[0].activity(5000);
         ext.started[0].resolve(done());
         await flush();
         assert.equal(ext.sent.length, 1);
@@ -141,7 +163,9 @@ describe("subagent execution modes", () => {
         assert.equal(message.customType, "subagent-result");
         assert.equal(message.display, true);
         assert.match(message.content, /Found it/);
-        assert.equal(fs.readFileSync(message.details.location, "utf8"), done().text);
+        assert.match(message.content, /worker_1.*completed.*5\.0k tokens: inspect it/);
+        assert.equal(message.details, undefined);
+        assert.deepEqual(fs.readdirSync(ext.resultDir), []);
         assert.deepEqual(options, { deliverAs: "steer", triggerTurn: true });
 
         initTheme("dark", false);
@@ -152,9 +176,9 @@ describe("subagent execution modes", () => {
         };
         const renderer = ext.renderers.get("subagent-result")!;
         const original = JSON.stringify(message);
-        const render = (expanded: boolean) =>
+        const render = (expanded: boolean, source = message) =>
             renderer(
-                message,
+                source,
                 {
                     expanded,
                     outputPad: 1,
@@ -175,6 +199,41 @@ describe("subagent execution modes", () => {
         assert.match(collapsed, /to expand/);
         assert.equal(render(false), collapsed);
         assert.equal(JSON.stringify(message), original);
+        const legacy = {
+            content: "[worker_2] completed in 1s\nTask: old\nFull output: /gone\n\nOld findings",
+            details: { id: "worker_2", preview: "stale" },
+        };
+        assert.doesNotMatch(render(false, legacy), /Old findings/);
+        assert.match(render(true, legacy), /Old findings/);
+    });
+
+    it("keeps the entire answer budget independent of errors and writes nothing at the limit", async (t) => {
+        const ext = await setup(t);
+        await ext.execute("worker");
+        const text = "x".repeat(16_380) + "tail";
+        ext.started[0].resolve({ text, error: "provider failure".repeat(2000) });
+        await flush();
+        const { content } = ext.sent[0].message;
+        assert.match(content, /failed.*partial output/);
+        assert.match(content, /Error: provider failure/);
+        assert.ok(content.endsWith(text));
+        assert.ok(content.length < 18_000);
+        assert.deepEqual(fs.readdirSync(ext.resultDir), []);
+    });
+
+    it("returns a bounded partial answer even if saving the full text fails", async (t) => {
+        const ext = await setup(t);
+        process.env.TMPDIR = path.join(ext.resultDir, "missing");
+        const pending = ext.execute("explorer");
+        ext.started[0].resolve({ error: "token limit", text: "fragment".repeat(3000) + "tail" });
+        await assert.rejects(pending, (error: Error) => {
+            assert.match(
+                error.message,
+                /failed.*partial output.*token limit.*could not be saved.*fragment/s,
+            );
+            assert.doesNotMatch(error.message, /Full output:|tail/);
+            return true;
+        });
     });
 
     it("routes mixed explorer/worker completions independently", async (t) => {
@@ -234,8 +293,12 @@ describe("subagent execution modes", () => {
 
     it("cancels background workers silently and releases blocking callers on shutdown", async (t) => {
         const ext = await setup(t);
-        const worker = await ext.execute("worker");
-        await ext.tools.get("subagent_cancel")!.execute("cancel", { ids: [worker.details.id] });
+        await ext.execute("worker");
+        const cancel = await ext.tools
+            .get("subagent_cancel")!
+            .execute("cancel", { ids: ["worker_1"] });
+        assert.equal(cancel.details, undefined);
+        assert.equal(cancel.content[0].text, "[worker_1] cancelled");
         const pending = assert.rejects(ext.execute("explorer"), /cancelled/);
         await ext.handlers.get("session_shutdown")!({}, ext.ctx);
         await pending;
@@ -289,7 +352,7 @@ describe("activity provider", () => {
         await flush();
         assert.equal(updates.length, before + 1);
         assert.equal(updates.at(-1)?.active, false);
-        assert.equal(worker.details.id, "worker_1");
+        assert.match(worker.content[0].text, /worker_1/);
         // Activity outlives the handoff: the result was delivered before activity cleared.
         assert.equal(ext.sent.length, 1);
     });
@@ -298,10 +361,10 @@ describe("activity provider", () => {
         const ext = await setup(t);
         const first = ext.observe();
         const second = ext.observe();
-        const worker = await ext.execute("worker");
+        await ext.execute("worker");
         assert.equal(first.updates.at(-1)?.active, true);
         first.controller.abort();
-        await ext.tools.get("subagent_cancel")!.execute("cancel", { ids: [worker.details.id] });
+        await ext.tools.get("subagent_cancel")!.execute("cancel", { ids: ["worker_1"] });
         assert.equal(first.updates.at(-1)?.active, true);
         assert.equal(second.updates.at(-1)?.active, false);
         assert.equal(second.updates.filter((update) => update.active).length, 1);

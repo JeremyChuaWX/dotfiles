@@ -26,36 +26,29 @@ import type { RunResult } from "./protocol.ts";
 import { finalReply } from "./subagent.ts";
 
 it("accepts only a nonempty normal stop and keeps final fragments without treating them as success", () => {
-    const usage = { input: 2, output: 3, totalTokens: 5, cost: 0 };
     const reply = (
         stopReason: AssistantMessage["stopReason"],
         text: string,
         errorMessage?: string,
     ) =>
-        finalReply(
-            {
-                stopReason,
-                errorMessage,
-                content: [
-                    { type: "thinking", thinking: "hidden" },
-                    { type: "text", text },
-                ],
-            } as AssistantMessage,
-            usage,
-        );
-    assert.deepEqual(reply("stop", "  final  "), { text: "final", usage, partial: false });
+        finalReply({
+            stopReason,
+            errorMessage,
+            content: [
+                { type: "thinking", thinking: "hidden" },
+                { type: "text", text },
+            ],
+        } as AssistantMessage);
+    assert.deepEqual(reply("stop", "  final  "), { text: "final" });
     assert.deepEqual(reply("error", "", "bad auth"), {
         text: "",
-        usage,
-        partial: false,
         error: "bad auth",
     });
     assert.match(reply("stop", "").error!, /No final/);
-    assert.match(finalReply(undefined, usage).error!, /No final/);
+    assert.match(finalReply(undefined).error!, /No final/);
     for (const reason of ["length", "error", "aborted", "toolUse"] as const) {
         const result = reply(reason, "fragment");
         assert.ok(result.error);
-        assert.equal(result.partial, true);
         assert.equal(result.text, "fragment");
     }
 });
@@ -120,7 +113,7 @@ for (const scenario of ["blocking explorer", "background worker", "aborted explo
                                 type: "toolCall",
                                 id: "call_child|fc_child",
                                 name: tool,
-                                arguments: { task: "inspect" },
+                                arguments: { task: "inspect ".repeat(40) + "TASK_TAIL" },
                             },
                         ];
                         message.stopReason = "toolUse";
@@ -208,11 +201,7 @@ for (const scenario of ["blocking explorer", "background worker", "aborted explo
             settingsManager,
             tools: [tool],
         });
-        const outcome: RunResult = {
-            text: "CHILD_FINDINGS",
-            partial: false,
-            usage: { input: 1, output: 1, totalTokens: 2, cost: 0 },
-        };
+        const outcome: RunResult = { text: "CHILD_FINDINGS" };
         try {
             await session.bindExtensions({ mode: "rpc", onError: (error) => errors.push(error) });
             let promptFinished = false;
@@ -283,15 +272,18 @@ for (const scenario of ["blocking explorer", "background worker", "aborted explo
                 );
             }
             assert.equal(ctx.isIdle(), true);
+            if (scenario !== "aborted explorer") {
+                for (const data of [requests.at(-1), sm.getEntries()]) {
+                    const json = JSON.stringify(data);
+                    assert.equal(json.match(/TASK_TAIL/g)?.length, 1, "only the original call");
+                    assert.equal(json.match(/CHILD_FINDINGS/g)?.length, 1, "only the result");
+                }
+            }
             assert.deepEqual(errors, []);
         } finally {
             await session.abort();
             session.dispose();
             rmSync(dir, { recursive: true, force: true });
-            rmSync(join(tmpdir(), "pi-subagents", sm.getSessionId()), {
-                recursive: true,
-                force: true,
-            });
         }
     });
 }

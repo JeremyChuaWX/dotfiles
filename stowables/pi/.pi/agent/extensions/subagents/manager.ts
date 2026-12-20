@@ -1,4 +1,4 @@
-import type { Deliver, Job, JobConfig, JobUsage, Runner } from "./protocol.ts";
+import type { Deliver, Job, JobConfig, Runner, RunResult, Status } from "./protocol.ts";
 
 type Options = {
     run: Runner;
@@ -16,6 +16,8 @@ type Entry = {
     onComplete?: Deliver;
 };
 export const seconds = (ms: number) => `${Math.round(ms / 1000)}s`;
+export const clip = (text: string, limit: number) =>
+    text.length <= limit ? text : text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "") + "…";
 
 export class Manager {
     private readonly options: Options;
@@ -46,14 +48,12 @@ export class Manager {
         const { maxActive, maxQueued } = this.options;
         if (this.entries.size >= maxActive + maxQueued)
             throw new Error(`Subagent queue is full (${maxQueued} queued, ${maxActive} running).`);
-        const { profile, task, cwd } = config;
+        const { profile, task } = config;
         const n = (this.counters.get(profile) ?? 0) + 1;
         this.counters.set(profile, n);
         const job: Job = {
             id: `${profile}_${n}`,
-            profile,
-            task,
-            cwd,
+            label: clip(task.trim().replace(/\s+/g, " "), 80),
             state: "queued",
             createdAt: Date.now(),
         };
@@ -91,10 +91,10 @@ export class Manager {
             clearTimeout(entry.admission);
             this.entries.delete(job.id);
         }
-        job.state = timeout ? "timed_out" : "cancelled";
-        if (timeout) job.error = `Timed out: ${timeout}.`;
-        entry.controller.abort();
-        this.finish(entry);
+        this.finish(entry, timeout ? "timed_out" : "cancelled", {
+            text: "",
+            error: timeout ? `Timed out: ${timeout}.` : undefined,
+        });
         if (timeout) this.notify(); // Explicit cancellation publishes once for the whole batch.
     }
 
@@ -139,7 +139,7 @@ export class Manager {
         );
         hard.unref?.();
         let idle: NodeJS.Timeout | undefined;
-        const activity = (usage?: JobUsage) => {
+        const activity = (totalTokens?: number) => {
             if (job.state !== "running") return;
             clearTimeout(idle);
             idle = setTimeout(
@@ -147,8 +147,8 @@ export class Manager {
                 config.inactivityMs,
             );
             idle.unref?.();
-            if (usage) {
-                job.usage = usage;
+            if (totalTokens !== undefined) {
+                job.totalTokens = totalTokens;
                 this.notify();
             }
         };
@@ -158,16 +158,14 @@ export class Manager {
             clearTimeout(idle);
         };
         controller.signal.addEventListener("abort", clearTimers, { once: true });
+        let result: RunResult;
         try {
-            const result = await this.options.run(config, controller.signal, activity);
-            if (!controller.signal.aborted) {
-                job.result = result;
-                job.error = result.error;
-            }
+            result = await this.options.run(config, controller.signal, activity);
         } catch (error) {
-            if (!controller.signal.aborted)
-                job.error =
-                    String(error instanceof Error ? error.message : error) || "Child failed.";
+            result = {
+                text: "",
+                error: String(error instanceof Error ? error.message : error) || "Child failed.",
+            };
         } finally {
             controller.signal.removeEventListener("abort", clearTimers);
             clearTimers();
@@ -175,32 +173,26 @@ export class Manager {
         // Cancellation settles callers immediately, but only a real exit frees capacity.
         if (!this.entries.delete(job.id)) return;
         try {
-            if (!controller.signal.aborted) this.finish(entry);
+            if (!controller.signal.aborted)
+                this.finish(entry, result.error ? "failed" : "completed", result);
         } finally {
             this.pump();
         }
     }
 
-    private finish({ job, onComplete }: Entry) {
-        const status =
-            job.state === "cancelled" || job.state === "timed_out"
-                ? job.state
-                : job.error
-                  ? "failed"
-                  : "completed";
+    private finish({ job, controller, onComplete }: Entry, status: Status, result: RunResult) {
         job.state = status;
-        job.endedAt = Date.now();
+        if (status === "cancelled" || status === "timed_out") controller.abort();
         const deliver =
             onComplete ??
             (!this.closed && status !== "cancelled" ? this.options.deliver : undefined);
         deliver?.({
-            job: { ...job },
+            ...result,
+            id: job.id,
+            label: job.label,
+            totalTokens: job.totalTokens,
             status,
-            runtimeMs: job.endedAt - (job.startedAt ?? job.createdAt),
-            text: job.result?.text ?? "",
-            partial: job.result?.partial ?? false,
-            usage: job.result?.usage,
-            error: job.error,
+            runtimeMs: Date.now() - (job.startedAt ?? job.createdAt),
         });
     }
 }

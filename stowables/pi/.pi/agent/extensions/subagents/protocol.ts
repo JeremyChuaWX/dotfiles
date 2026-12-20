@@ -1,7 +1,9 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 
-type Task = { profile: string; task: string; cwd: string };
-export type JobConfig = Task & {
+export type JobConfig = {
+    profile: string;
+    task: string;
+    cwd: string;
     tools: readonly string[];
     model: string;
     thinkingLevel: ThinkingLevel;
@@ -11,28 +13,24 @@ export type JobConfig = Task & {
     hardMs: number;
 };
 
-export type JobUsage = { input: number; output: number; totalTokens: number; cost: number };
-export type RunResult = { text: string; usage: JobUsage; partial: boolean; error?: string };
-type Status = "completed" | "failed" | "cancelled" | "timed_out";
-export type Job = Task & {
+export type Status = "completed" | "failed" | "cancelled" | "timed_out";
+export type Job = {
     id: string;
+    label: string;
     state: "queued" | "running" | Status;
     createdAt: number;
     startedAt?: number;
-    endedAt?: number;
-    usage?: JobUsage;
-    result?: RunResult;
-    error?: string;
+    totalTokens?: number;
 };
-export type JobResult = Omit<RunResult, "usage"> & {
-    job: Job;
-    status: Status;
-    runtimeMs: number;
-    usage?: JobUsage;
-};
+export type RunResult = { text: string; error?: string };
+export type JobResult = RunResult &
+    Pick<Job, "id" | "label" | "totalTokens"> & {
+        status: Status;
+        runtimeMs: number;
+    };
 export type Runner = (
     config: JobConfig,
     signal: AbortSignal,
-    onActivity: (usage?: JobUsage) => void,
+    onActivity: (totalTokens?: number) => void,
 ) => Promise<RunResult>;
 export type Deliver = (result: JobResult) => void;
