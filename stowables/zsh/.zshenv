@@ -6,7 +6,7 @@ setopt no_global_rcs  # /etc/zprofile and /etc/zshrc cost 6 ms a shell; what we 
 
 export LANG=${LANG:-C.UTF-8}
 export XDG_CONFIG_HOME=~/.config XDG_DATA_HOME=~/.local/share XDG_CACHE_HOME=~/.cache
-export FNM_DIR="$HOME/Library/Application Support/fnm"  # stated, because on a new machine fnm would pick ~/.local/share/fnm
+export FNM_DIR=$XDG_DATA_HOME/fnm  # stated for macos/setup.sh to match: it runs before XDG_DATA_HOME is set, when fnm would pick ~/Library/Application Support/fnm
 export HOMEBREW_PREFIX=/opt/homebrew HOMEBREW_CELLAR=/opt/homebrew/Cellar HOMEBREW_REPOSITORY=/opt/homebrew
 export INFOPATH=/opt/homebrew/share/info:
 export EDITOR=nvim CLICOLOR=1 LSCOLORS=gxBxhxDxfxhxhxhxhxcxcx LESSOPEN='|~/.lessfilter %s'
