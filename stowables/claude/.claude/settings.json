@@ -17,13 +17,9 @@
     "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "1",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
     "CLAUDE_CODE_DISABLE_POLICY_SKILLS": "1",
-    "CLAUDE_CODE_DISABLE_NOTIFICATION_PRESENCE_CHECK": "1",
     "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1",
     "CLAUDE_CODE_DISABLE_WORKFLOWS": "1",
     "CLAUDE_CODE_DISABLE_TERMINAL_TITLE": "1",
-    "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
-    "CLAUDE_CODE_ENABLE_AWAY_SUMMARY": "0",
-    "CLAUDE_CODE_ENABLE_FEEDBACK_SURVEY_FOR_OTEL": "0",
     "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "false"
   },
   "permissions": {
@@ -47,7 +43,7 @@
   "model": "opus",
   "disableClaudeAiConnectors": true,
   "hooks": {
-    "PostToolUse": [
+    "PostToolBatch": [
       {
         "hooks": [
           {
@@ -62,12 +58,22 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/hooks/compact-guard.sh idle"
+            "command": "~/.claude/hooks/compact-guard.sh prompt"
           }
         ]
       }
     ],
     "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/compact-guard.sh idle"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
       {
         "hooks": [
           {
@@ -92,8 +98,7 @@
   "disableRemoteControl": true,
   "statusLine": {
     "type": "command",
-    "command": "node \"$HOME/.claude/statusline.cjs\"",
-    "padding": 0
+    "command": "~/.claude/statusline.sh"
   },
   "enabledPlugins": {
     "cc-plugin-plugin-authoring@builtin": false
@@ -106,21 +111,11 @@
     ]
   },
   "effortLevel": "high",
-  "modelSettings": {
-    "claude-opus-5-5": {
-      "effortLevel": "high"
-    },
-    "claude-fable-5-2": {
-      "effortLevel": "high"
-    }
-  },
   "autoCompactWindow": 170000,
   "awaySummaryEnabled": false,
   "tui": "fullscreen",
   "skipDangerousModePermissionPrompt": true,
   "theme": "dark",
-  "editorMode": "normal",
   "showTurnDuration": false,
-  "disableDeepLinkRegistration": "disable",
-  "disableMobileSimulatorTools": true
+  "disableDeepLinkRegistration": "disable"
 }
