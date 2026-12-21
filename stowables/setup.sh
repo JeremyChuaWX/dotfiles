@@ -27,6 +27,8 @@ for pkg in */; do
         [ -d "$dir" ] && mkdir -p "$TARGET_DIR/${dir#"$pkg"}"
     done
 done
+# and ~/.local/bin, one level down: installers put their own commands there (claude does)
+mkdir -p "$TARGET_DIR/.local/bin"
 echo "stowing ${pkgs[*]} ..."
 # restow, so that links to files that have since been deleted are removed, and in one run of stow,
 # which is several times faster than a run per package and changes nothing if any of them conflicts
