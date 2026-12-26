@@ -49,6 +49,10 @@
 [pull]
     rebase = true
 
+[merge "keep-upstream"]
+    name = keep the version being rebased onto
+    driver = true
+
 [fetch]
     prune = true
     pruneTags = true

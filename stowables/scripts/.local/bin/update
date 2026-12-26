@@ -99,7 +99,10 @@ hook() { # hook MODULE update|cleanup: run the callback and record how it went
 pull_dotfiles() { # the dotfiles first: they hold this script and the modules
     local before=$(git -C $dotfiles rev-parse HEAD 2>/dev/null)
     heading dotfiles
-    if ! git -C $dotfiles pull --ff-only --autostash; then
+    if ! git -C $dotfiles symbolic-ref -q HEAD >/dev/null; then # so the abort below only ever ends our own rebase
+        state[dotfiles]=failed note[dotfiles]="not on a branch (a rebase in progress?)"
+    elif ! git -C $dotfiles pull --rebase --autostash; then
+        git -C $dotfiles rebase --abort 2>/dev/null
         state[dotfiles]=failed note[dotfiles]="git pull failed"
     elif [[ $(git -C $dotfiles rev-parse HEAD) == $before ]]; then
         state[dotfiles]=ok

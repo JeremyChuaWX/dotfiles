@@ -40,6 +40,15 @@ for name in sorted(set(old) | set(new)):
 PY
 }
 
+nvim_push_lock() { # push the lock commits, so that the other machines start from them, unless other work is unpushed too
+    [[ -n $(git log --format=%h @{u}..HEAD) ]] || return 0
+    if [[ -n $(git log --format=%h @{u}..HEAD -- :/ ':(exclude)lazy-lock.json') ]]; then
+        print "not pushing the lock: other commits are unpushed"
+    else
+        git push || print "push failed: the next update will retry"
+    fi
+}
+
 nvim:update() {
     local lock=lazy-lock.json lazy name old new change
     cd .config/nvim
@@ -54,6 +63,7 @@ nvim:update() {
 
     if git diff --quiet HEAD -- $lock; then
         print "no plugin changes"
+        nvim_push_lock # an earlier push may have failed
         return 0
     fi
     lazy=$(nvim --headless -E -u NONE '+lua print(vim.fn.stdpath("data"))' +q 2>&1)/lazy
@@ -68,4 +78,5 @@ nvim:update() {
         fi
     done
     git commit --only -m "chore: update lazy lock" -- $lock # only the lock file, whatever else is staged
+    nvim_push_lock
 }
