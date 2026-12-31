@@ -1,5 +1,5 @@
-shell-integration = none
-shell-integration-features = no-cursor,sudo,no-title
+shell-integration = detect
+shell-integration-features = no-cursor,sudo,no-title,ssh-env
 
 clipboard-trim-trailing-spaces = true
 
