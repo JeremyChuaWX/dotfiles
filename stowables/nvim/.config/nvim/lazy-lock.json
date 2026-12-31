@@ -16,7 +16,7 @@
   "nvim-bqf": { "branch": "main", "commit": "fe83fafb9ed0d2144285aa2586a2674ec340aef9" },
   "nvim-colorizer.lua": { "branch": "master", "commit": "72a05f62c52241bc7441c820eb53946f92b2e6a4" },
   "nvim-lint": { "branch": "master", "commit": "232133d6aac0863e839abd81260c37da4c03f051" },
-  "nvim-lspconfig": { "branch": "master", "commit": "57a0b8f0d20062ba0f8bf821f02eec96c99461d9" },
+  "nvim-lspconfig": { "branch": "master", "commit": "37967137030908f63fe654affe22d71cd2abf7d1" },
   "nvim-surround": { "branch": "main", "commit": "8b47db616ef658b8fc27e61db2896aa2f40134de" },
   "nvim-treesitter-context": { "branch": "master", "commit": "31ec3ecf0e9b3b62d6e725e4aeba5c4d19699800" },
   "nvim-ts-autotag": { "branch": "main", "commit": "1d0a655cbb22cfd01d489bf95e990b40d075b477" },
@@ -25,7 +25,7 @@
   "oil.nvim": { "branch": "master", "commit": "4111fbea7a68b1f64527f3e531f78be895b286ee" },
   "plenary.nvim": { "branch": "master", "commit": "74b06c6c75e4eeb3108ec01852001636d85a932b" },
   "schemastore.nvim": { "branch": "main", "commit": "9653e27aa10ea31111e265f17702a9ccc8db7a0e" },
-  "snacks.nvim": { "branch": "main", "commit": "f0b53692ffae53647b2cfd2627e8d9254994fa04" },
+  "snacks.nvim": { "branch": "main", "commit": "b7ad0b6936caf42f8b62602db05b13dcad749783" },
   "todo-comments.nvim": { "branch": "main", "commit": "31e3c38ce9b29781e4422fc0322eb0a21f4e8668" },
   "tree-sitter-manager.nvim": { "branch": "main", "commit": "4a9acca8f85ab3fec32f06567c15be7805dee99d" },
   "ts-error-translator.nvim": { "branch": "main", "commit": "558abff11b9e8f4cefc0de09df780c56841c7a4b" }
