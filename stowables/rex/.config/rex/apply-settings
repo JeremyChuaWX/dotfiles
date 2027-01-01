@@ -15,6 +15,9 @@ defaults write "$domain" Workspace.terminalSmoothScrolling -bool true
 defaults write "$domain" Workspace.terminalCursorBlinkUsesCustomInterval -bool false
 defaults write "$domain" Workspace.terminalCursorBlinkIntervalMilliseconds -int 0
 
+# keyboard: send Alt from both Option keys for terminal shortcuts
+defaults write "$domain" Workspace.terminalOptionKeyBehavior -string "actsAsAlt"
+
 # appearance
 defaults write "$domain" Workspace.appIcon -string "dark"
 defaults write "$domain" Workspace.interfaceStyle -string "useTheme"

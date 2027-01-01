@@ -4,6 +4,9 @@
   "tui.select.up": ["up", "ctrl+p"],
   "tui.select.down": ["down", "ctrl+n"],
 
+  "tui.altScreen.previousPrompt": ["alt+k", "ctrl+shift+up", "ctrl+up"],
+  "tui.altScreen.nextPrompt": ["alt+j", "ctrl+shift+down", "ctrl+down"],
+
   "app.model.cycleForward": "alt+n",
   "app.model.cycleBackward": "alt+p",
   "app.session.togglePath": "alt+p",
